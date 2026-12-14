@@ -1,0 +1,129 @@
+// Package agents records AI agent sessions that wait on a human, from hook
+// events, in a private local directory.
+package agents
+
+import (
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+)
+
+// State is what a session is doing.
+type State string
+
+const (
+	NeedsPermission State = "needs_permission"
+	WaitingInput    State = "waiting_input"
+	Working         State = "working"
+	TurnFinished    State = "turn_finished"
+)
+
+// Text is the line kiu shows for a state; it never contains agent free text.
+func Text(s State, tool string) string {
+	switch s {
+	case NeedsPermission:
+		if tool != "" {
+			return "needs permission: " + tool
+		}
+		return "needs permission"
+	case WaitingInput:
+		return "waiting for input"
+	case Working:
+		return "working"
+	case TurnFinished:
+		return "turn finished"
+	}
+	return string(s)
+}
+
+// Event is a parsed hook event. Remove means the session ended.
+type Event struct {
+	Agent     string // "claude" or "codex"
+	SessionID string
+	CWD       string
+	State     State
+	Tool      string
+	Remove    bool
+}
+
+const (
+	maxCWD  = 4096
+	maxTool = 100
+)
+
+// hookInput is the stdin shape shared by Claude Code and Codex hooks. Only these
+// fields are decoded: free text such as prompts, messages and tool input is never
+// read into memory structures that could be stored.
+type hookInput struct {
+	SessionID        string `json:"session_id"`
+	CWD              string `json:"cwd"`
+	Event            string `json:"hook_event_name"`
+	NotificationType string `json:"notification_type"`
+	ToolName         string `json:"tool_name"`
+}
+
+// ParseHook parses a Claude Code or Codex hook event read from stdin. ok is
+// false for events kiu ignores and for invalid input.
+func ParseHook(agent string, data []byte) (Event, bool) {
+	var in hookInput
+	if err := json.Unmarshal(data, &in); err != nil || in.SessionID == "" {
+		return Event{}, false
+	}
+	ev := Event{Agent: agent, SessionID: in.SessionID, CWD: cleanCWD(in.CWD)}
+	switch in.Event {
+	case "Notification":
+		switch in.NotificationType {
+		case "permission_prompt":
+			ev.State = NeedsPermission
+		case "idle_prompt":
+			ev.State = WaitingInput
+		default:
+			return Event{}, false
+		}
+	case "PermissionRequest":
+		ev.State, ev.Tool = NeedsPermission, cleanTool(in.ToolName)
+	case "UserPromptSubmit":
+		ev.State = Working
+	case "Stop":
+		ev.State = TurnFinished
+	case "SessionEnd":
+		ev.Remove = true
+	default:
+		return Event{}, false
+	}
+	return ev, true
+}
+
+// ParseCodexNotify parses the JSON argument Codex passes to its notify program.
+func ParseCodexNotify(arg string) (Event, bool) {
+	var in struct {
+		Type     string `json:"type"`
+		ThreadID string `json:"thread-id"`
+		CWD      string `json:"cwd"`
+	}
+	if err := json.Unmarshal([]byte(arg), &in); err != nil || in.ThreadID == "" || in.Type != "agent-turn-complete" {
+		return Event{}, false
+	}
+	// thread-id is the same ThreadId Codex hooks send as session_id.
+	return Event{Agent: "codex", SessionID: in.ThreadID, CWD: cleanCWD(in.CWD), State: TurnFinished}, true
+}
+
+func cleanCWD(s string) string {
+	if len(s) > maxCWD || !utf8.ValidString(s) {
+		return ""
+	}
+	return s
+}
+
+// cleanTool keeps tool names such as Bash or mcp__server__tool and drops anything else.
+func cleanTool(s string) string {
+	if s == "" || utf8.RuneCountInString(s) > maxTool {
+		return ""
+	}
+	if strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-.:", r))
+	}) >= 0 {
+		return ""
+	}
+	return s
+}

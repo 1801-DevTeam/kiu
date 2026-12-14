@@ -37,7 +37,13 @@ func Text(w io.Writer, s model.Snapshot) error {
 		}
 		running += len(r.Runs)
 	}
-	fmt.Fprintf(&b, "kiu — %d ready · %d blocked · %d running", ready, blocked, running)
+	waiting := 0
+	for _, a := range s.Agents {
+		if !a.Stale && a.State != "working" {
+			waiting++
+		}
+	}
+	fmt.Fprintf(&b, "kiu — %d agents waiting · %d ready · %d blocked · %d running", waiting, ready, blocked, running)
 	if s.RateLimit.Limit > 0 {
 		fmt.Fprintf(&b, " · quota %d/%d", s.RateLimit.Remaining, s.RateLimit.Limit)
 	}
@@ -52,6 +58,27 @@ func Text(w io.Writer, s model.Snapshot) error {
 	}
 	b.WriteString("\n")
 
+	if s.GitHubError != "" {
+		fmt.Fprintf(&b, "! GitHub: %s\n", Sanitize(s.GitHubError))
+	}
+
+	section(&b, "AGENTS")
+	if s.AgentsError != "" {
+		fmt.Fprintf(&b, "  error: %s\n", Sanitize(s.AgentsError))
+	}
+	for _, a := range s.Agents {
+		project := a.Project
+		if project == "" {
+			project = "-"
+		}
+		fmt.Fprintf(&b, "  %-6s  %s  %s  %s", Sanitize(a.Agent), Sanitize(project), Sanitize(a.Text), age(a.UpdatedAt, now))
+		if a.Stale {
+			b.WriteString("  (stale)")
+		}
+		b.WriteString("\n")
+	}
+
+	section(&b, "PULL REQUESTS")
 	for _, o := range s.Owners {
 		if line := statusLine(o.Status, now); line != "" {
 			fmt.Fprintf(&b, "! %s: %s\n", Sanitize(o.Login), line)
@@ -61,7 +88,6 @@ func Text(w io.Writer, s model.Snapshot) error {
 		}
 	}
 
-	section(&b, "PULL REQUESTS")
 	for _, r := range s.Repos {
 		if line := statusLine(r.PRStatus, now); line != "" && len(r.PullRequests) > 0 {
 			fmt.Fprintf(&b, "  %s: %s\n", Sanitize(r.FullName), line)

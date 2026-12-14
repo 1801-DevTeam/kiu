@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +25,7 @@ func (noGH) Run(context.Context, string, []string, []string) ([]byte, []byte, er
 }
 
 func TestRunExitCodes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := filepath.Join(t.TempDir(), "none.toml")
 	cases := []struct {
 		args   []string
@@ -38,8 +41,81 @@ func TestRunExitCodes(t *testing.T) {
 	}
 	for _, c := range cases {
 		var out, errb bytes.Buffer
-		if code := run(c.args, &out, &errb, c.exec); code != c.code || !strings.Contains(errb.String(), c.stderr) {
+		if code := run(c.args, strings.NewReader(""), &out, &errb, c.exec); code != c.code || !strings.Contains(errb.String(), c.stderr) {
 			t.Errorf("%v: code %d, stderr %q", c.args, code, errb.String())
 		}
+	}
+}
+
+// hookRun runs `kiu hook ...` and checks it never fails and never writes stdout.
+func hookRun(t *testing.T, args []string, stdin string) string {
+	t.Helper()
+	var out, errb bytes.Buffer
+	if code := run(append([]string{"hook"}, args...), strings.NewReader(stdin), &out, &errb, noGH{}); code != 0 || out.Len() != 0 {
+		t.Fatalf("hook %v: code %d, stdout %q", args, code, out.String())
+	}
+	return errb.String()
+}
+
+func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	hookRun(t, []string{"claude"}, `{"session_id":"abc","cwd":"/work/api-server","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf x"}}`)
+	hookRun(t, []string{"codex", `{"type":"agent-turn-complete","thread-id":"t1","cwd":"/work/web-app","last-assistant-message":"hello"}`}, "")
+
+	cfg := filepath.Join(t.TempDir(), "none.toml")
+	var out, errb bytes.Buffer
+	code := run([]string{"--once", "--config", cfg}, strings.NewReader(""), &out, &errb, noGH{})
+	if code != 3 {
+		t.Errorf("code %d", code)
+	}
+	text := out.String()
+	for _, want := range []string{"2 agents waiting", "claude  api-server  needs permission: Bash", "codex   web-app  turn finished", "! GitHub: the GitHub CLI (gh) was not found"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("output lacks %q:\n%s", want, text)
+		}
+	}
+
+	out.Reset()
+	run([]string{"--json", "--config", cfg}, strings.NewReader(""), &out, &errb, noGH{})
+	var snap struct {
+		Agents []struct{ Text string } `json:"agents"`
+		Repos  []any                   `json:"repos"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &snap); err != nil || len(snap.Agents) != 2 || snap.Repos == nil {
+		t.Errorf("json: %v %s", err, out.String())
+	}
+	files, _ := os.ReadDir(filepath.Join(state, "kiu", "agents"))
+	for _, f := range files {
+		data, _ := os.ReadFile(filepath.Join(state, "kiu", "agents", f.Name()))
+		if strings.Contains(string(data), "rm -rf") || strings.Contains(string(data), "hello") {
+			t.Errorf("free text stored: %s", data)
+		}
+	}
+}
+
+func TestHookIgnoresBadInput(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"PreToolUse"}`)
+	hookRun(t, []string{"claude"}, "not json")
+	hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop","x":"`+strings.Repeat("a", maxHookInput)+`"}`)
+	if msg := hookRun(t, []string{"nobody"}, ""); !strings.Contains(msg, "usage") {
+		t.Errorf("stderr %q", msg)
+	}
+	hookRun(t, nil, "")
+	if entries, _ := os.ReadDir(filepath.Join(state, "kiu", "agents")); len(entries) != 0 {
+		t.Errorf("ignored input stored %d files", len(entries))
+	}
+}
+
+func TestHookReportsUnsafeDirectoryButExitsZero(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "with\nnewline")
+	t.Setenv("XDG_STATE_HOME", state)
+	os.MkdirAll(filepath.Join(state, "kiu", "agents"), 0o777)
+	os.Chmod(filepath.Join(state, "kiu", "agents"), 0o777)
+	msg := hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop"}`)
+	if !strings.Contains(msg, "world-writable") || strings.Count(msg, "\n") != 1 {
+		t.Errorf("stderr %q", msg)
 	}
 }

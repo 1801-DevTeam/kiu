@@ -1,0 +1,305 @@
+package agents
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var now = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+
+const secret = "SECRET-PROMPT-TEXT"
+
+func TestParseHook(t *testing.T) {
+	cases := []struct {
+		name  string
+		json  string
+		ok    bool
+		state State
+		tool  string
+		rm    bool
+	}{
+		{"permission prompt", `{"session_id":"s1","cwd":"/w/api","hook_event_name":"Notification","notification_type":"permission_prompt","message":"` + secret + `"}`, true, NeedsPermission, "", false},
+		{"idle prompt", `{"session_id":"s1","hook_event_name":"Notification","notification_type":"idle_prompt","message":"` + secret + `"}`, true, WaitingInput, "", false},
+		{"other notification", `{"session_id":"s1","hook_event_name":"Notification","notification_type":"auth_success"}`, false, "", "", false},
+		{"permission request", `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"` + secret + `"}}`, true, NeedsPermission, "Bash", false},
+		{"mcp tool", `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"mcp__srv__do.it"}`, true, NeedsPermission, "mcp__srv__do.it", false},
+		{"weird tool dropped", `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash\u001b[31m"}`, true, NeedsPermission, "", false},
+		{"prompt submit", `{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"}`, true, Working, "", false},
+		{"stop", `{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"` + secret + `"}`, true, TurnFinished, "", false},
+		{"session end", `{"session_id":"s1","hook_event_name":"SessionEnd","reason":"exit"}`, true, "", "", true},
+		{"unknown event", `{"session_id":"s1","hook_event_name":"PreToolUse"}`, false, "", "", false},
+		{"no session", `{"hook_event_name":"Stop"}`, false, "", "", false},
+		{"not json", `nope`, false, "", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ev, ok := ParseHook("claude", []byte(c.json))
+			if ok != c.ok || ev.State != c.state || ev.Tool != c.tool || ev.Remove != c.rm {
+				t.Errorf("got %+v ok=%v", ev, ok)
+			}
+		})
+	}
+}
+
+func TestParseCodexNotify(t *testing.T) {
+	ev, ok := ParseCodexNotify(`{"type":"agent-turn-complete","thread-id":"t-1","turn-id":"9","cwd":"/w/web","input-messages":["` + secret + `"],"last-assistant-message":"` + secret + `"}`)
+	if !ok || ev.Agent != "codex" || ev.SessionID != "t-1" || ev.State != TurnFinished || ev.CWD != "/w/web" {
+		t.Errorf("got %+v ok=%v", ev, ok)
+	}
+	for _, bad := range []string{`{"type":"approval-requested","thread-id":"t"}`, `{"type":"agent-turn-complete"}`, `x`} {
+		if _, ok := ParseCodexNotify(bad); ok {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+func newStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "kiu", "agents")
+	s, err := Open(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, dir
+}
+
+func TestApplyStoresNoFreeText(t *testing.T) {
+	s, dir := newStore(t)
+	for _, j := range []string{
+		`{"session_id":"s1","cwd":"/w/api","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"` + secret + `"},"transcript_path":"/tmp/` + secret + `"}`,
+		`{"session_id":"s2","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"}`,
+	} {
+		ev, _ := ParseHook("claude", []byte(j))
+		if err := s.Apply(ev, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Fatalf("want 2 files, got %d", len(entries))
+	}
+	for _, e := range entries {
+		data, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+		if strings.Contains(string(data), secret) || strings.Contains(e.Name(), "s1") {
+			t.Errorf("%s leaks agent text or the raw id: %s", e.Name(), data)
+		}
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			t.Errorf("leftover temporary file %s", e.Name())
+		}
+		fi, _ := e.Info()
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v", e.Name(), fi.Mode().Perm())
+		}
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestCodexNotifyAndHooksShareOneFile(t *testing.T) {
+	s, dir := newStore(t)
+	hookEv, _ := ParseHook("codex", []byte(`{"session_id":"thread-7","cwd":"/w/web","hook_event_name":"PermissionRequest","tool_name":"shell"}`))
+	notifyEv, _ := ParseCodexNotify(`{"type":"agent-turn-complete","thread-id":"thread-7","cwd":"/w/web"}`)
+	if err := s.Apply(hookEv, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Apply(notifyEv, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.List(now.Add(time.Minute), time.Hour)
+	if len(list) != 1 || list[0].State != TurnFinished {
+		t.Fatalf("want one session in turn_finished, got %+v", list)
+	}
+	end, _ := ParseHook("codex", []byte(`{"session_id":"thread-7","hook_event_name":"SessionEnd"}`))
+	if err := s.Apply(end, now); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("SessionEnd must remove the file, %d left", len(entries))
+	}
+}
+
+func TestOpenRefusesUnsafeDirectories(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	os.Mkdir(real, 0o700)
+	link := filepath.Join(base, "link")
+	os.Symlink(real, link)
+	if _, err := Open(link, true); err == nil {
+		t.Error("symlinked directory accepted")
+	}
+	wide := filepath.Join(base, "wide")
+	os.Mkdir(wide, 0o700)
+	os.Chmod(wide, 0o770)
+	if _, err := Open(wide, false); err == nil {
+		t.Error("group-writable directory accepted")
+	}
+	os.Chmod(wide, 0o702)
+	if _, err := Open(wide, false); err == nil {
+		t.Error("world-writable directory accepted")
+	}
+	file := filepath.Join(base, "file")
+	os.WriteFile(file, nil, 0o600)
+	if _, err := Open(file, true); err == nil {
+		t.Error("regular file accepted as directory")
+	}
+	if entries, _ := os.ReadDir(real); len(entries) != 0 {
+		t.Error("something was written through the symlink")
+	}
+}
+
+func TestSymlinkedStateFileIsNeitherReadNorFollowed(t *testing.T) {
+	s, dir := newStore(t)
+	outside := filepath.Join(t.TempDir(), "victim.json")
+	os.WriteFile(outside, []byte(`{"keep":true}`), 0o600)
+	ev := Event{Agent: "claude", SessionID: "s1", State: Working}
+	target := filepath.Join(dir, name(ev.Agent, ev.SessionID))
+	if err := os.Symlink(outside, target); err != nil {
+		t.Fatal(err)
+	}
+	// List skips the symlink and never deletes it or its target.
+	if list, _ := s.List(now, time.Hour); len(list) != 0 {
+		t.Errorf("symlink read as a session: %+v", list)
+	}
+	// SessionEnd refuses to remove a non-regular file.
+	if err := s.Apply(Event{Agent: "claude", SessionID: "s1", Remove: true}, now); err == nil {
+		t.Error("symlink removal should be refused")
+	}
+	// A new event replaces the link itself, never writes into the target.
+	if err := s.Apply(ev, now); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(outside); string(data) != `{"keep":true}` {
+		t.Errorf("target modified: %s", data)
+	}
+	if fi, _ := os.Lstat(target); fi.Mode()&os.ModeSymlink != 0 {
+		t.Error("state file should now be a regular file")
+	}
+	if _, err := s.read(filepath.Base(target)); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestStaleAndPrune(t *testing.T) {
+	s, dir := newStore(t)
+	apply := func(id string, st State, at time.Time) {
+		if err := s.Apply(Event{Agent: "claude", SessionID: id, State: st, CWD: "/w/" + id}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("fresh", Working, now.Add(-time.Hour))
+	apply("perm", NeedsPermission, now.Add(-2*time.Hour))
+	apply("stale", WaitingInput, now.Add(-13*time.Hour))
+	apply("old", TurnFinished, now.Add(-25*time.Hour))
+	os.WriteFile(filepath.Join(dir, "deadbeefdeadbeefdeadbeefdeadbeef.json"), []byte("{broken"), 0o600)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o600)
+
+	list, err := s.List(now, 12*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, x := range list {
+		got = append(got, filepath.Base(x.CWD)+map[bool]string{true: "(stale)", false: ""}[x.Stale])
+	}
+	if strings.Join(got, ",") != "perm,fresh,stale(stale)" {
+		t.Errorf("order/stale = %v", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(entries) != 4 || !strings.Contains(strings.Join(names, ","), "notes.txt") {
+		t.Errorf("want 3 sessions plus notes.txt after pruning, got %v", names)
+	}
+}
+
+func TestOversizedFileIgnored(t *testing.T) {
+	s, dir := newStore(t)
+	n := name("claude", "big")
+	os.WriteFile(filepath.Join(dir, n), []byte(strings.Repeat(" ", maxFileSize+10)), 0o600)
+	if list, _ := s.List(now, time.Hour); len(list) != 0 {
+		t.Error("oversized file read")
+	}
+}
+
+func TestDefaultDir(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/x/state")
+	if d, _ := DefaultDir(); d != "/x/state/kiu/agents" {
+		t.Errorf("got %s", d)
+	}
+	t.Setenv("XDG_STATE_HOME", "rel")
+	if d, _ := DefaultDir(); !strings.HasSuffix(d, ".local/state/kiu/agents") {
+		t.Errorf("relative XDG_STATE_HOME must be ignored, got %s", d)
+	}
+}
+
+func TestParseCodexHooks(t *testing.T) {
+	cases := map[string]State{
+		`{"session_id":"t","hook_event_name":"PermissionRequest","tool_name":"shell","tool_input":{"command":"x"}}`: NeedsPermission,
+		`{"session_id":"t","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"}`:                         Working,
+		`{"session_id":"t","hook_event_name":"Stop"}`:                                                               TurnFinished,
+	}
+	for in, want := range cases {
+		ev, ok := ParseHook("codex", []byte(in))
+		if !ok || ev.Agent != "codex" || ev.State != want {
+			t.Errorf("%s: got %+v ok=%v", in, ev, ok)
+		}
+	}
+	if ev, ok := ParseHook("codex", []byte(`{"session_id":"t","hook_event_name":"SessionEnd"}`)); !ok || !ev.Remove {
+		t.Error("codex SessionEnd")
+	}
+}
+
+func TestFailedWriteLeavesNoTemporaryFile(t *testing.T) {
+	s, dir := newStore(t)
+	ev := Event{Agent: "claude", SessionID: "s1", State: Working}
+	// A non-empty directory where the file should go makes the rename fail.
+	blocker := filepath.Join(dir, name(ev.Agent, ev.SessionID))
+	os.MkdirAll(filepath.Join(blocker, "x"), 0o700)
+	if err := s.Apply(ev, now); err == nil {
+		t.Fatal("write onto a directory should fail")
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			t.Errorf("leftover %s", e.Name())
+		}
+	}
+}
+
+func TestSemanticallyMalformedFilesDropped(t *testing.T) {
+	s, dir := newStore(t)
+	for i, body := range []string{
+		`{"agent":"claude","state":"hacked","updated_at":"2026-01-10T11:00:00Z"}`,
+		`{"agent":"other","state":"working","updated_at":"2026-01-10T11:00:00Z"}`,
+	} {
+		n := name("claude", string(rune('a'+i)))
+		body = strings.Replace(body, "{", `{"id":"`+strings.TrimSuffix(n, fileExt)+`",`, 1)
+		os.WriteFile(filepath.Join(dir, n), []byte(body), 0o600)
+	}
+	if list, _ := s.List(now, time.Hour); len(list) != 0 {
+		t.Errorf("malformed sessions listed: %+v", list)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("malformed files not deleted: %d", len(entries))
+	}
+}
+
+func TestSymlinkedParentRefused(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real-kiu")
+	os.MkdirAll(real, 0o700)
+	os.Symlink(real, filepath.Join(base, "kiu"))
+	if _, err := Open(filepath.Join(base, "kiu", "agents"), true); err == nil {
+		t.Error("symlinked parent accepted")
+	}
+	if entries, _ := os.ReadDir(real); len(entries) != 0 {
+		t.Error("something was created through the symlinked parent")
+	}
+}

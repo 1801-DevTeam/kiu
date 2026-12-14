@@ -22,10 +22,23 @@ func (s Status) Fresh() bool { return s.Error == "" && !s.NotRefreshed }
 // Snapshot is one refresh of everything kiu shows.
 type Snapshot struct {
 	GeneratedAt time.Time `json:"generated_at"`
+	Agents      []Agent   `json:"agents"`
+	AgentsError string    `json:"agents_error,omitempty"`
+	GitHubError string    `json:"github_error,omitempty"` // gh missing or logged out
 	RateLimit   RateLimit `json:"rate_limit"`
 	Owners      []Owner   `json:"owners"`
 	Repos       []Repo    `json:"repos"`
 	Runners     []Runners `json:"runners"`
+}
+
+// Agent is an AI agent session, as recorded by `kiu hook`.
+type Agent struct {
+	Agent     string    `json:"agent"`
+	Project   string    `json:"project"` // base name of the session's directory
+	State     string    `json:"state"`
+	Text      string    `json:"text"` // synthesised by kiu, never agent text
+	UpdatedAt time.Time `json:"updated_at"`
+	Stale     bool      `json:"stale"`
 }
 
 // RateLimit is the REST quota seen in the latest responses, and the back-off.

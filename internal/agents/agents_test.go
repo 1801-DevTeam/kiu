@@ -294,9 +294,12 @@ func TestSemanticallyMalformedFilesDropped(t *testing.T) {
 func TestSymlinkedParentRefused(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "real-kiu")
-	os.MkdirAll(filepath.Join(real, "agents"), 0o700)
+	os.MkdirAll(real, 0o700)
 	os.Symlink(real, filepath.Join(base, "kiu"))
 	if _, err := Open(filepath.Join(base, "kiu", "agents"), true); err == nil {
 		t.Error("symlinked parent accepted")
+	}
+	if entries, _ := os.ReadDir(real); len(entries) != 0 {
+		t.Error("something was created through the symlinked parent")
 	}
 }

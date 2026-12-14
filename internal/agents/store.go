@@ -56,22 +56,23 @@ type Store struct {
 // It refuses a symlink (for the directory and its parent), a non-directory, a
 // directory owned by someone else and a group- or world-writable directory.
 func Open(dir string, create bool) (*Store, error) {
+	parent := filepath.Dir(dir)
 	if create {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return nil, err
 		}
+	}
+	// The parent is checked before anything is created inside it.
+	if err := notSymlink(parent); err != nil {
+		return nil, err
+	}
+	if create {
 		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
 	}
-	for _, p := range []string{filepath.Dir(dir), dir} {
-		fi, err := os.Lstat(p)
-		if err != nil {
-			return nil, err
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s is a symlink; refusing to use it", p)
-		}
+	if err := notSymlink(dir); err != nil {
+		return nil, err
 	}
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -101,6 +102,17 @@ func Open(dir string, create bool) (*Store, error) {
 		return nil, err
 	}
 	return &Store{dir: dir, root: root}, nil
+}
+
+func notSymlink(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; refusing to use it", p)
+	}
+	return nil
 }
 
 // Close releases the directory.

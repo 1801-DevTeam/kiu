@@ -223,7 +223,7 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 	err := errSkipped
 	if !cy.rateLimited {
 		data, err = fetchOwner(ctx, f.gh, login, f.cfg.RepoLimit, f.cfg.ApprovalRule.Enabled,
-			func(r gh.Response) bool { return f.observe(cy, r) })
+			func(r gh.Response) (bool, bool) { refused := f.observe(cy, r); return refused, cy.rateLimited })
 		var rl errRateLimited
 		if errors.As(err, &rl) {
 			cy.rateLimited = true
@@ -332,11 +332,14 @@ func (f *Fetcher) deploy(ctx context.Context, cy *cycle, r *model.Repo, owner, n
 	if file == "" {
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: now}}
 	}
+	// Runs just received win over the "not configured" memory: they prove the
+	// workflow exists.
+	if run, ok := latestDeploy(page, file, branch); ok {
+		delete(f.notConfigured, r.FullName)
+		return deployFromRun(branch, run, now)
+	}
 	if at, ok := f.notConfigured[r.FullName]; ok && now.Sub(at) < notConfiguredTTL {
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: at}}
-	}
-	if run, ok := latestDeploy(page, file, branch); ok {
-		return deployFromRun(branch, run, now)
 	}
 	old := model.Deploy{Branch: branch, State: approval.DeployUnknown}
 	for _, d := range prev {

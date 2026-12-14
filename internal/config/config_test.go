@@ -69,7 +69,7 @@ func TestErrorsNameTheKey(t *testing.T) {
 		"deploy_workflow = \"../x.yml\"": "deploy_workflow",
 		"active_days = 31":               "active_days",
 		"repo_limit = 0":                 "repo_limit",
-		"request_budget = 0":             "request_budget",
+		"request_budget = 2":             "request_budget",
 		"include = [\"no-slash\"]":       "include",
 		"runner_repos = [\"x\"]":         "runner_repos",
 		"[approval_comment]\nenabled = true\nsha_pattern = \"no placeholder\"": "sha_pattern",

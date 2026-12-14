@@ -172,8 +172,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("refresh_seconds: minimum is %d", int(MinRefresh/time.Second))
 	case c.StaleAfter <= 0:
 		return errors.New("stale_hours: must be positive")
-	case c.RequestBudget < 1:
-		return errors.New("request_budget: must be at least 1")
+	case c.RequestBudget < 3:
+		// Discovering the default owners takes two calls; leave room for one more.
+		return errors.New("request_budget: must be at least 3")
 	case c.ActiveDays < 1 || c.ActiveDays > 30:
 		return errors.New("active_days: must be between 1 and 30")
 	case c.RepoLimit < 1 || c.RepoLimit > 100:

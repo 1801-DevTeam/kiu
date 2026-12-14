@@ -154,7 +154,7 @@ func TestRunnersNoAccess(t *testing.T) {
 }
 
 func TestBudgetExhausted(t *testing.T) {
-	f, fake := newFetcher(t, baseRoutes(), func(c *config.Config) { c.RequestBudget = 1 })
+	f, fake := newFetcher(t, baseRoutes(), func(c *config.Config) { c.RequestBudget = 1 }) // below the config minimum, to test the cap
 	s := f.Refresh(context.Background())
 	api := repo(t, s, "acme/api")
 	if !api.Actions.Fresh() {
@@ -363,5 +363,36 @@ func TestDefaultOwnersCountInBudget(t *testing.T) {
 	}
 	if rest != 3 {
 		t.Errorf("REST calls = %d (%v), want the budget of 3", rest, fake.calls)
+	}
+}
+
+func TestNewRunsOverrideNotConfiguredMemory(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), nil)
+	f.Refresh(context.Background()) // acme/web: deploy.yml 404 -> remembered
+	fake.routes["repos/acme/web/actions/runs?per_page=30"] = "runs_web_deploy_failed.http"
+	s := f.Refresh(context.Background())
+	web := repo(t, s, "acme/web")
+	if len(web.Deploys) != 1 || web.Deploys[0].State != approval.DeployFailed {
+		t.Errorf("a deploy run in the page must win over the cache: %+v", web.Deploys)
+	}
+	if _, ok := f.notConfigured["acme/web"]; ok {
+		t.Error("cache entry must be dropped")
+	}
+}
+
+func TestGraphQLPaginationStopsOnLowQuota(t *testing.T) {
+	data, _ := os.ReadFile(filepath.Join("testdata", "graphql_owner.http"))
+	low := strings.Replace(string(data), "X-Ratelimit-Remaining: 4990", "X-Ratelimit-Remaining: 100", 1)
+	low = strings.Replace(low, `"hasNextPage":false`, `"hasNextPage":true`, 1)
+	p := filepath.Join(t.TempDir(), "low.http")
+	if err := os.WriteFile(p, []byte(low), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := baseRoutes()
+	r["graphql"] = p
+	f, fake := newFetcher(t, r, func(c *config.Config) { c.RepoLimit = 100 })
+	f.Refresh(context.Background())
+	if len(fake.calls) != 1 {
+		t.Errorf("pagination must stop under 10 %% quota, calls %v", fake.calls)
 	}
 }

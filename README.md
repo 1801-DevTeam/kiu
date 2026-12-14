@@ -31,7 +31,7 @@ exclude = ["my-org/archive-*"]
 deploy_workflow = "deploy.yml"   # workflow file whose last run is the deploy state
 runner_repos = []                # repositories whose own runners to list
 refresh_seconds = 60             # minimum 30
-request_budget = 60              # REST calls per refresh
+request_budget = 60              # REST calls per refresh, minimum 3
 active_days = 3                  # repositories pushed within this window get Actions data
 repo_limit = 30                  # most recently pushed repositories per owner
 

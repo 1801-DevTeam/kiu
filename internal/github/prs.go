@@ -145,8 +145,9 @@ type errRateLimited struct{ resp gh.Response }
 func (errRateLimited) Error() string { return "GitHub rate limit reached" }
 
 // fetchOwner runs the PR query for one owner, paginating up to limit repositories.
-// observe sees every response and reports whether it was refused by a rate limit.
-func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, withComments bool, observe func(gh.Response) bool) (ownerRepos, error) {
+// observe sees every response and reports whether it was refused by a rate limit
+// and whether to stop paginating (the quota is running out).
+func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, withComments bool, observe func(gh.Response) (refused, stop bool)) (ownerRepos, error) {
 	lv, err := gh.LoginVar(owner)
 	if err != nil {
 		return ownerRepos{}, err
@@ -166,7 +167,8 @@ func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, with
 		if err != nil {
 			return ownerRepos{}, err
 		}
-		if observe(resp) {
+		refused, stop := observe(resp)
+		if refused {
 			return ownerRepos{}, errRateLimited{resp}
 		}
 		if resp.Status != 200 {
@@ -189,7 +191,7 @@ func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, with
 		out.IsOrg = o.Typename == "Organization"
 		out.TotalRepos = o.Repositories.TotalCount
 		out.Repos = append(out.Repos, o.Repositories.Nodes...)
-		if !o.Repositories.PageInfo.HasNextPage {
+		if !o.Repositories.PageInfo.HasNextPage || stop {
 			break
 		}
 		cursor = o.Repositories.PageInfo.EndCursor

@@ -52,7 +52,6 @@ type ReadyInput struct {
 }
 
 // Ready reports whether every input is known and good, and otherwise why not.
-// A commit without any checks counts as green: there is nothing to wait for.
 func Ready(in ReadyInput) (bool, []string) {
 	var why []string
 	if !in.Fresh {
@@ -61,7 +60,7 @@ func Ready(in ReadyInput) (bool, []string) {
 	if in.Draft {
 		why = append(why, "draft")
 	}
-	if in.Checks != ChecksGreen && in.Checks != ChecksNone {
+	if in.Checks != ChecksGreen {
 		why = append(why, "checks "+string(in.Checks))
 	}
 	if in.Approval != Approved {

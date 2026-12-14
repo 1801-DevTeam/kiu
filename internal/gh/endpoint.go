@@ -26,7 +26,9 @@ func ValidOwner(s string) bool { return ownerRe.MatchString(s) }
 func ValidLogin(s string) bool { return ValidOwner(strings.TrimSuffix(s, "[bot]")) }
 
 // ValidRepo reports whether s is a valid repository name.
-func ValidRepo(s string) bool { return repoRe.MatchString(s) && s != "." && s != ".." }
+func ValidRepo(s string) bool {
+	return repoRe.MatchString(s) && s != "." && s != ".." && !strings.HasPrefix(s, "-")
+}
 
 // ValidBranch accepts the common subset of branch names that is safe in a path
 // and a query string without escaping.

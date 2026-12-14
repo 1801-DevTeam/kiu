@@ -157,4 +157,4 @@ Windows support, web UI.
 
 ## Review log
 - Codex, 3 rounds (14/12/2026): round 1 nine findings, round 2 four, round 3 one
-  (run page truncation), accepted and fixed after the third round. MEDIATO: si
+  (run page truncation), accepted and fixed after the third round (mediated).

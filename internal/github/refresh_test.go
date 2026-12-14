@@ -318,3 +318,50 @@ func TestWorkflowPathMatch(t *testing.T) {
 		t.Error("suffix match must not count")
 	}
 }
+
+func TestGraphQLLowQuotaBacksOff(t *testing.T) {
+	data, _ := os.ReadFile(filepath.Join("testdata", "graphql_owner.http"))
+	low := strings.Replace(string(data), "X-Ratelimit-Remaining: 4990", "X-Ratelimit-Remaining: 100", 1)
+	p := filepath.Join(t.TempDir(), "low.http")
+	if err := os.WriteFile(p, []byte(low), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := baseRoutes()
+	r["graphql"] = p
+	f, fake := newFetcher(t, r, nil)
+	s := f.Refresh(context.Background())
+	if s.RateLimit.GraphQLRemaining != 100 || s.RateLimit.BackoffUntil.IsZero() {
+		t.Errorf("rate limit = %+v", s.RateLimit)
+	}
+	if len(fake.calls) != 1 {
+		t.Errorf("no REST call after a low GraphQL quota, got %v", fake.calls)
+	}
+}
+
+func TestDefaultOwnersCountInBudget(t *testing.T) {
+	r := baseRoutes()
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("HTTP/2.0 200 OK\nX-Ratelimit-Limit: 5000\nX-Ratelimit-Remaining: 4000\n\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	r["user"] = write("user.http", `{"login":"acme"}`)
+	r["user/orgs?per_page=100"] = write("orgs.http", `[]`)
+	f, fake := newFetcher(t, r, func(c *config.Config) { c.Owners = nil; c.RequestBudget = 3 })
+	s := f.Refresh(context.Background())
+	if len(s.Owners) != 1 || s.Owners[0].Login != "acme" {
+		t.Fatalf("owners = %+v", s.Owners)
+	}
+	rest := 0
+	for _, c := range fake.calls {
+		if c != "graphql" {
+			rest++
+		}
+	}
+	if rest != 3 {
+		t.Errorf("REST calls = %d (%v), want the budget of 3", rest, fake.calls)
+	}
+}

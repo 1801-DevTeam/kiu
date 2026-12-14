@@ -12,7 +12,8 @@ Phase 1). The plan stays the reference; this file only lists how phase 1 is chec
    file present and unchanged.
 2. **Config.** `$XDG_CONFIG_HOME/kiu/config.toml` (default `~/.config/kiu/config.toml`)
    is loaded when present; a missing file means defaults. Keys: owners, repo
-   include/exclude, deploy workflow name, approval comment rule (off by default), stale
+   include/exclude, deploy workflow (its file name, e.g. `deploy.yml`: the plan's
+   fallback endpoint `actions/workflows/{file}/runs` needs it), approval comment rule (off by default), stale
    threshold, refresh interval (default 60 s, minimum 30 s enforced), request budget (default 60),
    active-repo window (default 3 days, max 30), repo limit (default 30). Default owners:
    the `gh` user's login plus `gh api user/orgs`. Invalid config gives a clear error with
@@ -59,7 +60,9 @@ Phase 1). The plan stays the reference; this file only lists how phase 1 is chec
 8. **Request budget and back-off.**
    - Hard cap per refresh (default 60 REST calls); calls ordered by priority (repos with
      open PRs first); repos beyond the cap are "not refreshed" and their data unknown.
-   - HTTP 403/429 or `X-RateLimit-Remaining` below 10 % → back-off doubling the
+   - HTTP 429, a rate-limit 403 (no quota left, `Retry-After`, or a rate-limit message;
+     any other 403 is a permission error, see runners) or `X-RateLimit-Remaining` below
+     10 % on REST or GraphQL → back-off doubling the
      interval up to 15 min; reset time and remaining quota exposed for display.
    - Tests on recorded 403 and 429 responses and on budget exhaustion.
 9. **Errors.** Every section carries its own error and the age of its last good data;

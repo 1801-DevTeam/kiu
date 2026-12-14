@@ -2,6 +2,7 @@ HTTP/2.0 200 OK
 Content-Type: application/json
 X-Ratelimit-Limit: 5000
 X-Ratelimit-Remaining: 4990
+X-Ratelimit-Resource: graphql
 
 {"data":{"repositoryOwner":{"__typename":"Organization","repositories":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":"Y3Vyc29yOjM="},"nodes":[
  {"nameWithOwner":"acme/api","isArchived":false,"pushedAt":"2026-01-10T11:00:00Z","defaultBranchRef":{"name":"main"},

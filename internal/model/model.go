@@ -30,11 +30,14 @@ type Snapshot struct {
 
 // RateLimit is the REST quota seen in the latest responses, and the back-off.
 type RateLimit struct {
-	Remaining    int           `json:"remaining"`
-	Limit        int           `json:"limit"`
-	Reset        time.Time     `json:"reset,omitzero"`
-	BackoffUntil time.Time     `json:"backoff_until,omitzero"`
-	Interval     time.Duration `json:"interval_ns"`
+	Remaining int       `json:"remaining"`
+	Limit     int       `json:"limit"`
+	Reset     time.Time `json:"reset,omitzero"`
+	// GraphQL has its own quota.
+	GraphQLRemaining int           `json:"graphql_remaining"`
+	GraphQLLimit     int           `json:"graphql_limit"`
+	BackoffUntil     time.Time     `json:"backoff_until,omitzero"`
+	Interval         time.Duration `json:"interval_ns"`
 }
 
 // Owner is a user or organisation whose repositories are watched.

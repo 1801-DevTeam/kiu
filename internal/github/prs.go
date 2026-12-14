@@ -145,7 +145,8 @@ type errRateLimited struct{ resp gh.Response }
 func (errRateLimited) Error() string { return "GitHub rate limit reached" }
 
 // fetchOwner runs the PR query for one owner, paginating up to limit repositories.
-func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, withComments bool) (ownerRepos, error) {
+// observe sees every response and reports whether it was refused by a rate limit.
+func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, withComments bool, observe func(gh.Response) bool) (ownerRepos, error) {
 	lv, err := gh.LoginVar(owner)
 	if err != nil {
 		return ownerRepos{}, err
@@ -165,7 +166,7 @@ func fetchOwner(ctx context.Context, c *gh.Client, owner string, limit int, with
 		if err != nil {
 			return ownerRepos{}, err
 		}
-		if resp.RateLimited() {
+		if observe(resp) {
 			return ownerRepos{}, errRateLimited{resp}
 		}
 		if resp.Status != 200 {

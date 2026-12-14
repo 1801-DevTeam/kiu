@@ -112,6 +112,7 @@ func TestReady(t *testing.T) {
 		"deploy unknown":    func(i *ReadyInput) { i.Deploy = DeployUnknown },
 		"deploy never run":  func(i *ReadyInput) { i.Deploy = DeployNone },
 		"refresh failed":    func(i *ReadyInput) { i.Fresh = false },
+		"no checks at all":  func(i *ReadyInput) { i.Checks = ChecksNone },
 		"draft":             func(i *ReadyInput) { i.Draft = true },
 	}
 	for name, mod := range cases {
@@ -122,7 +123,6 @@ func TestReady(t *testing.T) {
 		}
 	}
 	for name, mod := range map[string]func(*ReadyInput){
-		"no checks at all":     func(i *ReadyInput) { i.Checks = ChecksNone },
 		"no deploy configured": func(i *ReadyInput) { i.Deploy = DeployNotConfigured },
 	} {
 		in := good

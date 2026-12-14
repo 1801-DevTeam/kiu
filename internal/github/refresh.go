@@ -147,30 +147,44 @@ func (f *Fetcher) get(ctx context.Context, cy *cycle, e gh.Endpoint) (gh.Respons
 		return gh.Response{}, errSkipped
 	}
 	cy.left--
-	return f.call(ctx, cy, e)
-}
-
-// call makes a REST call outside the budget, still honouring rate limits.
-func (f *Fetcher) call(ctx context.Context, cy *cycle, e gh.Endpoint) (gh.Response, error) {
 	resp, err := f.gh.Get(ctx, e)
 	if err != nil {
 		return resp, err
 	}
-	if rem, lim, reset, ok := resp.RateLimit(); ok {
-		f.rate.Remaining, f.rate.Limit, f.rate.Reset = rem, lim, reset
-		if lim > 0 && rem*10 < lim {
-			cy.rateLimited = true
-		}
-	}
-	if resp.RateLimited() {
-		cy.rateLimited = true
+	if f.observe(cy, resp) {
 		return resp, errRateLimited{resp}
 	}
 	return resp, nil
 }
 
+// observe records the quota headers of a REST or GraphQL response and starts the
+// back-off when GitHub refused the call or the quota fell below 10 %. It
+// reports whether the call itself was refused.
+func (f *Fetcher) observe(cy *cycle, resp gh.Response) bool {
+	if rem, lim, reset, ok := resp.RateLimit(); ok {
+		low := lim > 0 && rem*10 < lim
+		if resp.Header["x-ratelimit-resource"] == "graphql" {
+			f.rate.GraphQLRemaining, f.rate.GraphQLLimit = rem, lim
+		} else {
+			f.rate.Remaining, f.rate.Limit = rem, lim
+		}
+		// The displayed reset is the core quota's, or the one that is running out.
+		if !reset.IsZero() && (resp.Header["x-ratelimit-resource"] != "graphql" || low || resp.RateLimited()) {
+			f.rate.Reset = reset
+		}
+		if low {
+			cy.rateLimited = true
+		}
+	}
+	if resp.RateLimited() {
+		cy.rateLimited = true
+		return true
+	}
+	return false
+}
+
 func (f *Fetcher) defaultOwners(ctx context.Context, cy *cycle) ([]string, error) {
-	resp, err := f.call(ctx, cy, gh.UserEndpoint())
+	resp, err := f.get(ctx, cy, gh.UserEndpoint())
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +196,7 @@ func (f *Fetcher) defaultOwners(ctx context.Context, cy *cycle) ([]string, error
 		return nil, errors.New("GET user: unexpected response")
 	}
 	owners := []string{u.Login}
-	resp, err = f.call(ctx, cy, gh.UserOrgsEndpoint())
+	resp, err = f.get(ctx, cy, gh.UserOrgsEndpoint())
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +222,8 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 	var data ownerRepos
 	err := errSkipped
 	if !cy.rateLimited {
-		data, err = fetchOwner(ctx, f.gh, login, f.cfg.RepoLimit, f.cfg.ApprovalRule.Enabled)
+		data, err = fetchOwner(ctx, f.gh, login, f.cfg.RepoLimit, f.cfg.ApprovalRule.Enabled,
+			func(r gh.Response) bool { return f.observe(cy, r) })
 		var rl errRateLimited
 		if errors.As(err, &rl) {
 			cy.rateLimited = true

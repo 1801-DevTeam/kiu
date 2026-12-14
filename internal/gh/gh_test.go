@@ -116,6 +116,7 @@ func TestEndpointValidation(t *testing.T) {
 		func() error { _, err := RunsEndpoint("-acme", "api", 30); return err },
 		func() error { _, err := RunsEndpoint("acme", "a pi", 30); return err },
 		func() error { _, err := RunsEndpoint("acme", "..", 30); return err },
+		func() error { _, err := RunsEndpoint("acme", "-api", 30); return err },
 		func() error { _, err := RunsEndpoint("acme", "api?x=1", 30); return err },
 		func() error { _, err := WorkflowRunsEndpoint("acme", "api", "deploy.sh", "main"); return err },
 		func() error { _, err := WorkflowRunsEndpoint("acme", "api", "../deploy.yml", "main"); return err },

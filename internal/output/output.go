@@ -41,6 +41,9 @@ func Text(w io.Writer, s model.Snapshot) error {
 	if s.RateLimit.Limit > 0 {
 		fmt.Fprintf(&b, " · quota %d/%d", s.RateLimit.Remaining, s.RateLimit.Limit)
 	}
+	if s.RateLimit.GraphQLLimit > 0 {
+		fmt.Fprintf(&b, " · GraphQL %d/%d", s.RateLimit.GraphQLRemaining, s.RateLimit.GraphQLLimit)
+	}
 	if now.Before(s.RateLimit.BackoffUntil) {
 		fmt.Fprintf(&b, " · rate limited, next try in %s", age(s.RateLimit.BackoffUntil, now))
 		if !s.RateLimit.Reset.IsZero() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -394,5 +395,21 @@ func TestGraphQLPaginationStopsOnLowQuota(t *testing.T) {
 	f.Refresh(context.Background())
 	if len(fake.calls) != 1 {
 		t.Errorf("pagination must stop under 10 %% quota, calls %v", fake.calls)
+	}
+}
+
+func TestDeployOnOtherBranchDropsNotConfiguredMemory(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), nil)
+	f.Refresh(context.Background()) // acme/web: deploy.yml 404 -> remembered
+	fake.routes["repos/acme/web/actions/runs?per_page=30"] = "runs_web_deploy_other_branch.http"
+	fake.routes["repos/acme/web/actions/workflows/deploy.yml/runs?branch=main&per_page=1"] = "runs_web.http"
+	fake.calls = nil
+	s := f.Refresh(context.Background())
+	web := repo(t, s, "acme/web")
+	if len(web.Deploys) != 1 || web.Deploys[0].State != approval.DeployNone {
+		t.Errorf("main must be checked again once the workflow is seen: %+v", web.Deploys)
+	}
+	if !slices.Contains(fake.calls, "repos/acme/web/actions/workflows/deploy.yml/runs?branch=main&per_page=1") {
+		t.Errorf("want the fallback call for main, calls %v", fake.calls)
 	}
 }

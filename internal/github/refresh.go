@@ -117,9 +117,19 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		snap.Runners = f.refreshRunners(ctx, cy, snap.Owners, now)
 	}
 
+	snap.Repos = []model.Repo{}
 	for _, r := range repos {
 		evaluateReady(r)
+		// Empty lists, not null, in --json output.
+		r.PullRequests = nonNil(r.PullRequests)
+		r.Runs = nonNil(r.Runs)
+		r.Deploys = nonNil(r.Deploys)
 		snap.Repos = append(snap.Repos, *r)
+	}
+	snap.Owners = nonNil(snap.Owners)
+	snap.Runners = nonNil(snap.Runners)
+	for i := range snap.Runners {
+		snap.Runners[i].Runners = nonNil(snap.Runners[i].Runners)
 	}
 
 	if cy.rateLimited {
@@ -320,6 +330,13 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 			branches = append(branches, p.BaseBranch)
 		}
 	}
+	// A run of the deploy workflow on any branch proves the repository has it.
+	for _, run := range page.WorkflowRuns {
+		if f.cfg.DeployWorkflow != "" && isWorkflow(run, f.cfg.DeployWorkflow) {
+			delete(f.notConfigured, r.FullName)
+			break
+		}
+	}
 	prev := r.Deploys
 	r.Deploys = nil
 	for _, b := range branches {
@@ -332,10 +349,7 @@ func (f *Fetcher) deploy(ctx context.Context, cy *cycle, r *model.Repo, owner, n
 	if file == "" {
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: now}}
 	}
-	// Runs just received win over the "not configured" memory: they prove the
-	// workflow exists.
 	if run, ok := latestDeploy(page, file, branch); ok {
-		delete(f.notConfigured, r.FullName)
 		return deployFromRun(branch, run, now)
 	}
 	if at, ok := f.notConfigured[r.FullName]; ok && now.Sub(at) < notConfiguredTTL {
@@ -483,6 +497,13 @@ func skipped(lastGood time.Time) model.Status {
 func ownerOf(full string) string {
 	o, _, _ := strings.Cut(full, "/")
 	return strings.ToLower(o)
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 func contains(list []string, s string) bool {

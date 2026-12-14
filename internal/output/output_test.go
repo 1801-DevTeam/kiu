@@ -83,7 +83,7 @@ func TestText(t *testing.T) {
 		"idle     acme  r1",
 		"busy     acme  r2",
 		"offline  acme  r3",
-		"RELEASE / DEPLOY\n  deployed  acme/api  main  2h",
+		"RELEASE / DEPLOY\n  deployed  acme/api  2h",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)

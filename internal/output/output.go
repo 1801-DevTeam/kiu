@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -255,7 +256,11 @@ func FormatCells(rows []Row, width int) [][]Cell {
 		} else if len(right) > 0 {
 			title = pad(title, wt) // no width limit: align the right columns anyway
 		}
-		cells := append(append(left, Cell{KTitle, title}), right...)
+		cells := append(left, Cell{KTitle, title})
+		if wt == 0 && width == 0 { // no titles in this list: no empty column
+			cells = left
+		}
+		cells = append(cells, right...)
 		if width > 0 {
 			cells = fitCells(cells, width)
 		}
@@ -460,6 +465,9 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 	}
 	// Dependabot last, one row per repository, so it does not bury the rest.
 	out = append(out, bots...)
+	if !s.Partial && !slices.ContainsFunc(out, func(r Row) bool { return r.Section == SecReady }) {
+		note(SecReady, Dim, "nothing ready to merge")
+	}
 
 	// Actions.
 	for _, r := range s.Repos {
@@ -518,7 +526,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			if d.State == "not_configured" || (r.DefaultBranch != "" && d.Branch != r.DefaultBranch) {
 				continue
 			}
-			row := Row{Section: SecDeploys, Ref: short(r.FullName), Title: Sanitize(d.Branch)}
+			row := Row{Section: SecDeploys, Ref: short(r.FullName)} // always the default branch: not repeated
 			if !d.UpdatedAt.IsZero() {
 				row.Age = age(d.UpdatedAt, now)
 			}

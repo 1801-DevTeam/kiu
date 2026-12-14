@@ -306,6 +306,14 @@ func (m *Model) View() string {
 	}
 	help := m.helpLine(w)
 	bodyH := h - len(top) - lipgloss.Height(help)
+	if bodyH < minBox && m.help { // the full help gives way to the boxes
+		help = strings.Split(help, "\n")[lipgloss.Height(help)-1]
+		bodyH = h - len(top) - 1
+	}
+	for bodyH < minBox && len(top) > 1 { // then the notices, last first
+		top = top[:len(top)-1]
+		bodyH++
+	}
 	if bodyH < minBox {
 		return strings.Join(append(top[:1], ansi.Truncate("terminal too small", w, "…")), "\n")
 	}

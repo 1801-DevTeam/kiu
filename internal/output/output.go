@@ -157,12 +157,19 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 		}
 		indent := ""
 		if sec != SecNotice {
-			b.WriteString("\n" + sec + "\n")
+			title := sec
+			if width > 0 {
+				title = ansi.Truncate(title, width, "…")
+			}
+			b.WriteString("\n" + title + "\n")
 			indent = "  "
 		}
 		inner := 0
 		if width > 0 {
-			inner = max(width-len(indent), 1)
+			if width <= len(indent) {
+				indent = ""
+			}
+			inner = width - len(indent)
 		}
 		for _, line := range Format(in, inner) {
 			b.WriteString(indent + strings.TrimRight(line, " ") + "\n")

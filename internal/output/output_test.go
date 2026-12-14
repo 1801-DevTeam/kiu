@@ -195,13 +195,17 @@ func TestTextWidth(t *testing.T) {
 	s.RateLimit.GraphQLLimit, s.RateLimit.GraphQLRemaining = 5000, 4900
 	var b bytes.Buffer
 	Text(&b, s, 0, "all")
-	b.Reset()
-	Text(&b, s, 80, "all")
-	for _, l := range strings.Split(strings.TrimRight(b.String(), "\n"), "\n") {
-		if w := ansi.StringWidth(l); w > 80 {
-			t.Errorf("line of %d cells: %q", w, l)
+	for _, width := range []int{80, 12, 2, 1} {
+		b.Reset()
+		Text(&b, s, width, "all")
+		for _, l := range strings.Split(strings.TrimRight(b.String(), "\n"), "\n") {
+			if w := ansi.StringWidth(l); w > width {
+				t.Errorf("width %d: line of %d cells: %q", width, w, l)
+			}
 		}
 	}
+	b.Reset()
+	Text(&b, s, 80, "all")
 	if !strings.Contains(b.String(), "\nquota 4000/5000") {
 		t.Errorf("quota should move to its own line:\n%s", b.String())
 	}

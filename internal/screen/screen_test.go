@@ -353,9 +353,11 @@ func TestSmallScreenShowsFocusedBoxAlone(t *testing.T) {
 		t.Errorf("want the focused box alone:\n%s", v)
 	}
 	m.Update(key("?"))
+	m.refreshErr = "GitHub: the GitHub CLI (gh) was not found"
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
-	if n := len(strings.Split(m.View(), "\n")); n > 10 {
-		t.Errorf("%d lines at 40x10 with help open", n)
+	v = m.View()
+	if n := len(strings.Split(v, "\n")); n != 10 || !strings.Contains(v, "╭─") || strings.Contains(v, "too small") {
+		t.Errorf("40x10 with help and an error must still show a box:\n%s", v)
 	}
 }
 

@@ -2,6 +2,7 @@ package screen
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +70,7 @@ func (f *fake) deps() Deps {
 
 func newModel(t *testing.T, f *fake, w, h int) *Model {
 	t.Helper()
-	m := New(context.Background(), f.deps())
+	m := New(context.Background(), f.deps(), "all")
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return m
 }
@@ -129,7 +130,7 @@ func TestViewContent(t *testing.T) {
 	v := m.View()
 	for _, want := range []string{
 		"1 agents waiting", "1 ready to merge", "3 blocked", "1 running",
-		"╭─ Agents 1 ", "╭─ Ready to merge 1 ", "╭─ Pull requests 3 ", "╭─ Actions 1 ", "╭─ Runners 1 ", "╭─ Deploys 1 ",
+		"╭─ Agents 1 ", "╭─ Ready to merge 1 ", "╭─ Pull requests 3 ", "╭─ Actions 1 ", "╭─ Runners 1 ", "╭─ Release / deploy 1 ",
 		"needs permission  claude  api", "ready  acme/api#1", "failing  acme/api#100", "conflicts",
 		"running  acme/api  CI · main", "q quit",
 	} {
@@ -221,7 +222,7 @@ func TestKeys(t *testing.T) {
 	}
 
 	m.Update(key("?"))
-	if !strings.Contains(m.View(), "scroll a page") {
+	if !strings.Contains(m.View(), "PgUp PgDn page") {
 		t.Error("? must show the full help")
 	}
 }
@@ -301,9 +302,81 @@ func TestFit(t *testing.T) {
 	if h[1] != 14 {
 		t.Errorf("grow: %v", h)
 	}
-	h = []int{3, 3, 3}
-	fit(h, 7, 1)
-	if h[0]+h[1]+h[2] > 7 || h[2] != 0 {
-		t.Errorf("drop: %v", h)
+}
+
+func TestViewKeys(t *testing.T) {
+	f := &fake{snap: snap(2)}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	for key_, want := range map[string][]string{
+		"2": {"Ready to merge", "Pull requests"},
+		"3": {"Agents"},
+		"4": {"Actions", "Runners", "Release / deploy"},
+		"1": {"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"},
+	} {
+		m.Update(key(key_))
+		v := m.View()
+		for _, title := range []string{"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"} {
+			if strings.Contains(v, "╭─ "+title+" ") != slices.Contains(want, title) {
+				t.Errorf("view %s, box %s:\n%s", key_, title, v)
+			}
+		}
+		// tab only visits boxes on screen
+		for range 8 {
+			m.Update(key("tab"))
+			if !slices.Contains(m.visible, m.focus) {
+				t.Errorf("view %s: focus %d not visible", key_, m.focus)
+			}
+		}
+	}
+}
+
+func TestNoDeployBoxWhenNothingTracked(t *testing.T) {
+	sn := snap(1)
+	sn.Repos[0].Deploys = nil
+	f := &fake{snap: sn}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	if strings.Contains(m.View(), "Release / deploy") {
+		t.Error("the release/deploy box must be hidden when empty")
+	}
+}
+
+func TestSmallScreenShowsFocusedBoxAlone(t *testing.T) {
+	f := &fake{snap: snap(5)}
+	m := newModel(t, f, 80, 19) // narrow: 6 stacked boxes need 18 rows plus header and help
+	refresh(m, m.start())
+	m.focus = 5
+	v := m.View()
+	lines := strings.Split(v, "\n")
+	if len(lines) != 19 || !strings.Contains(v, "Release / deploy") || strings.Contains(v, "Agents 1") {
+		t.Errorf("want the focused box alone:\n%s", v)
+	}
+	m.Update(key("?"))
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	if n := len(strings.Split(m.View(), "\n")); n > 10 {
+		t.Errorf("%d lines at 40x10 with help open", n)
+	}
+}
+
+func TestHeaderKeepsStateWhenNarrow(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	m := newModel(t, f, 80, 30)
+	refresh(m, m.start())
+	m.snap.RateLimit = model.RateLimit{Remaining: 4000, Limit: 5000, GraphQLRemaining: 4900, GraphQLLimit: 5000}
+	head := strings.Split(m.View(), "\n")[0]
+	if !strings.Contains(head, "refreshed") || !strings.Contains(head, "1 running") {
+		t.Errorf("header at 80 columns: %q", head)
+	}
+}
+
+func TestNoRunnersBoxWithoutSelfHosted(t *testing.T) {
+	sn := snap(1)
+	sn.Runners = []model.Runners{{Scope: "acme", Status: model.Status{LastGood: t0}, NoAccess: true}}
+	f := &fake{snap: sn}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	if v := m.View(); strings.Contains(v, "Runners") || !strings.Contains(v, "Actions") {
+		t.Errorf("runners box must be hidden without self-hosted runners:\n%s", v)
 	}
 }

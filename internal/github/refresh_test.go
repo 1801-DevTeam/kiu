@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -477,5 +478,63 @@ func TestDeployOnOtherBranchDropsNotConfiguredMemory(t *testing.T) {
 	}
 	if !slices.Contains(fake.calls, "repos/acme/web/actions/workflows/deploy.yml/runs?branch=main&per_page=1") {
 		t.Errorf("want the fallback call for main, calls %v", fake.calls)
+	}
+}
+
+func TestPreviousSnapshotNeverChanged(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), nil)
+	first := f.Refresh(context.Background())
+	before := fmt.Sprintf("%+v", first)
+	// Every REST call now fails: the new snapshot marks old data, the old one stays.
+	fake.mu.Lock()
+	for k := range fake.routes {
+		if k != "graphql" {
+			fake.routes[k] = "forbidden.http"
+		}
+	}
+	fake.mu.Unlock()
+	f.Refresh(context.Background())
+	if after := fmt.Sprintf("%+v", first); after != before {
+		t.Errorf("previous snapshot changed:\n%s\n%s", before, after)
+	}
+}
+
+type panicGH struct{ *fakeGH }
+
+func (p panicGH) Run(ctx context.Context, bin string, args, env []string) ([]byte, []byte, error) {
+	if strings.Contains(args[len(args)-1], "runners") {
+		panic("boom")
+	}
+	return p.fakeGH.Run(ctx, bin, args, env)
+}
+
+func TestWorkerPanicReachesCaller(t *testing.T) {
+	fake := &fakeGH{t: t, routes: baseRoutes()}
+	c := gh.New(panicGH{fake}, time.Second)
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Owners, cfg.DeployWorkflow = []string{"acme"}, "deploy.yml"
+	f := NewFetcher(c, cfg, func() time.Time { return now })
+	defer func() {
+		if p := recover(); p != "boom" {
+			t.Errorf("recovered %v, want boom", p)
+		}
+	}()
+	f.Refresh(context.Background())
+	t.Error("Refresh must panic in the caller")
+}
+
+func TestRunnersOffMakesNoCall(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), func(c *config.Config) { c.Runners = false })
+	s := f.Refresh(context.Background())
+	for _, c := range fake.calls {
+		if strings.Contains(c, "runners") {
+			t.Errorf("runner call with runners = false: %s", c)
+		}
+	}
+	if len(s.Runners) != 0 {
+		t.Errorf("runners = %+v", s.Runners)
 	}
 }

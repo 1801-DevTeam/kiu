@@ -114,19 +114,54 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		repos []model.Repo
 	}
 	results := make([]ownerResult, len(f.owners))
+	ownerDone := make([]bool, len(f.owners))
 	var wg sync.WaitGroup
 	var doneOwners int
+	// A panic in a worker would kill the process; it is caught and raised
+	// again in this goroutine once the workers stop, so callers can recover it.
+	var panicked any
+	var panicOnce sync.Once
+	guard := func(fn func()) {
+		defer func() {
+			if p := recover(); p != nil {
+				panicOnce.Do(func() { panicked = p })
+			}
+		}()
+		fn()
+	}
 	report(Progress{Stage: "owners", Total: len(f.owners)})
 	for i, login := range f.owners {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			o, rs := f.refreshOwner(ctx, cy, login, now)
-			results[i] = ownerResult{o, rs}
-			step("owners", &doneOwners, len(f.owners))
+			guard(func() {
+				o, rs := f.refreshOwner(ctx, cy, login, now)
+				progressMu.Lock()
+				defer progressMu.Unlock()
+				results[i], ownerDone[i] = ownerResult{o, rs}, true
+				doneOwners++
+				// Pull requests of the owners read so far, shown while the rest arrives.
+				partial := model.Snapshot{GeneratedAt: now, Partial: true, Runners: f.prev.Runners, RateLimit: f.rateSnapshot()}
+				var done []*model.Repo
+				for j := range results {
+					if ownerDone[j] {
+						partial.Owners = append(partial.Owners, results[j].owner)
+						for k := range results[j].repos {
+							if f.cfg.Wants(results[j].repos[k].FullName) {
+								done = append(done, &results[j].repos[k])
+							}
+						}
+					}
+				}
+				partial.Repos = copyRepos(done)
+				report(Progress{Stage: "owners", Done: doneOwners, Total: len(f.owners), Partial: &partial})
+			})
 		}()
 	}
 	wg.Wait()
+	if panicked != nil {
+		panic(panicked)
+	}
 
 	repoByName := map[string]*model.Repo{}
 	var repos []*model.Repo
@@ -184,13 +219,14 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 	queue := make(chan func())
 	var doneJobs int
 	// Calls already running when GitHub starts refusing still finish; later
-	// ones are skipped.
+	// ones are skipped. A panicking job does not stop its worker, so the queue
+	// always drains.
 	for range f.workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for job := range queue {
-				job()
+				guard(job)
 				step("repositories", &doneJobs, len(jobs))
 			}
 		}()
@@ -200,6 +236,9 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 	}
 	close(queue)
 	wg.Wait()
+	if panicked != nil {
+		panic(panicked)
+	}
 
 	snap.Repos = []model.Repo{}
 	for _, r := range repos {
@@ -339,6 +378,7 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 		var repos []model.Repo
 		for _, r := range f.prev.Repos {
 			if ownerOf(r.FullName) == strings.ToLower(login) {
+				r = cloneRepo(r) // the previous snapshot may be on screen: never change it
 				r.PRStatus = failed(err, r.PRStatus.LastGood)
 				repos = append(repos, r)
 			}
@@ -496,6 +536,9 @@ func (f *Fetcher) markDeploys(r *model.Repo, err error) {
 // refreshRunners fetches organisation runners and the configured repository runners.
 func (f *Fetcher) refreshRunners(ctx context.Context, cy *cycle, owners []model.Owner, now time.Time) []model.Runners {
 	var out []model.Runners
+	if !f.cfg.Runners {
+		return out
+	}
 	for _, o := range owners {
 		if !o.IsOrg {
 			continue
@@ -574,10 +617,11 @@ func (f *Fetcher) prevOwner(login string) model.Owner {
 	return model.Owner{Login: login}
 }
 
+// prevRepo returns a copy of the previous data of a repository, safe to change.
 func (f *Fetcher) prevRepo(full string) (model.Repo, bool) {
 	for _, r := range f.prev.Repos {
 		if strings.EqualFold(r.FullName, full) {
-			return r, true
+			return cloneRepo(r), true
 		}
 	}
 	return model.Repo{}, false
@@ -632,11 +676,17 @@ func (f *Fetcher) rateSnapshot() model.RateLimit {
 func copyRepos(repos []*model.Repo) []model.Repo {
 	out := make([]model.Repo, 0, len(repos))
 	for _, r := range repos {
-		c := *r
-		c.PullRequests = append([]model.PullRequest(nil), r.PullRequests...)
-		c.Runs = append([]model.Run(nil), r.Runs...)
-		c.Deploys = append([]model.Deploy(nil), r.Deploys...)
-		out = append(out, c)
+		out = append(out, cloneRepo(*r))
 	}
 	return out
+}
+
+func cloneRepo(r model.Repo) model.Repo {
+	r.PullRequests = append([]model.PullRequest(nil), r.PullRequests...)
+	for i := range r.PullRequests {
+		r.PullRequests[i].NotReadyBecause = append([]string(nil), r.PullRequests[i].NotReadyBecause...)
+	}
+	r.Runs = append([]model.Run(nil), r.Runs...)
+	r.Deploys = append([]model.Deploy(nil), r.Deploys...)
+	return r
 }

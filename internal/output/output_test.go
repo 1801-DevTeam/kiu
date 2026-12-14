@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/charmbracelet/x/ansi"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestText(t *testing.T) {
 	var b bytes.Buffer
 	s := snapshot()
 	s.Owners = append(s.Owners, model.Owner{Login: "other", Status: model.Status{LastGood: now}}) // two owners: full names
-	if err := Text(&b, s, 0); err != nil {
+	if err := Text(&b, s, 0, "all"); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()
@@ -79,17 +80,16 @@ func TestText(t *testing.T) {
 		"acme: showing 30 of 57 repositories",
 		"stale    acme/api  error: workflow runs: HTTP 500 (data from 10m ago)",
 		"running  acme/api  CI · main ",
-		"idle       acme   r1",
-		"busy       acme   r2",
-		"offline    acme   r3",
-		"no access  other",
-		"deployed  acme/api  main  2h",
+		"idle     acme  r1",
+		"busy     acme  r2",
+		"offline  acme  r3",
+		"RELEASE / DEPLOY\n  deployed  acme/api  main  2h",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	for _, bad := range []string{"approval stale", "mergeable", "not_configured", "checks pending"} {
+	for _, bad := range []string{"no access", "approval stale", "mergeable", "not_configured", "checks pending"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("output contains internal term %q", bad)
 		}
@@ -149,15 +149,61 @@ func TestDependabotGroupedLast(t *testing.T) {
 	}
 }
 
-func TestEmptyHints(t *testing.T) {
+func TestEmptyStates(t *testing.T) {
 	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
-	var agents, deploys bool
+	var agents bool
 	for _, r := range rows {
 		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "hooks"))
-		deploys = deploys || (r.Section == SecDeploys && strings.Contains(r.Title, "deploy_workflow"))
+		if r.Section == SecDeploys {
+			t.Errorf("release/deploy must be left out when nothing is tracked: %+v", r)
+		}
 	}
-	if !agents || !deploys {
-		t.Errorf("missing empty-state hints: %+v", rows)
+	if !agents {
+		t.Errorf("missing agents hint: %+v", rows)
+	}
+}
+
+func TestDraftNotRepeated(t *testing.T) {
+	s := snapshot()
+	s.Repos[0].PullRequests[1].NotReadyBecause = []string{"draft", "approval none"}
+	for _, r := range Rows(s, now) {
+		if r.Ref == "api#105" && (r.Status != "draft" || r.Reason != "") {
+			t.Errorf("draft row = %+v", r)
+		}
+	}
+}
+
+func TestViews(t *testing.T) {
+	for view, want := range map[string][]string{
+		"prs":    {"READY TO MERGE", "PULL REQUESTS"},
+		"agents": {"AGENTS"},
+		"ci":     {"ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
+	} {
+		var b bytes.Buffer
+		Text(&b, snapshot(), 0, view)
+		out := b.String()
+		for _, sec := range []string{"AGENTS", "READY TO MERGE", "PULL REQUESTS", "ACTIONS", "RUNNERS", "RELEASE / DEPLOY"} {
+			if strings.Contains(out, "\n"+sec+"\n") != slices.Contains(want, sec) {
+				t.Errorf("view %s, section %s:\n%s", view, sec, out)
+			}
+		}
+	}
+}
+
+func TestTextWidth(t *testing.T) {
+	s := snapshot()
+	s.RateLimit.GraphQLLimit, s.RateLimit.GraphQLRemaining = 5000, 4900
+	var b bytes.Buffer
+	Text(&b, s, 0, "all")
+	b.Reset()
+	Text(&b, s, 80, "all")
+	for _, l := range strings.Split(strings.TrimRight(b.String(), "\n"), "\n") {
+		if w := ansi.StringWidth(l); w > 80 {
+			t.Errorf("line of %d cells: %q", w, l)
+		}
+	}
+	if !strings.Contains(b.String(), "\nquota 4000/5000") {
+		t.Errorf("quota should move to its own line:\n%s", b.String())
 	}
 }
 
@@ -206,7 +252,7 @@ func TestAge(t *testing.T) {
 
 func TestSingleOwnerShortNames(t *testing.T) {
 	var b bytes.Buffer
-	if err := Text(&b, snapshot(), 0); err != nil {
+	if err := Text(&b, snapshot(), 0, "all"); err != nil {
 		t.Fatal(err)
 	}
 	if out := b.String(); !strings.Contains(out, "ready  api#104") || strings.Contains(out, "acme/api") {

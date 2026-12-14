@@ -120,6 +120,34 @@ explicit in `go.mod` (direct requirements, no `latest`) and their checksums are 
     Screenshots are sent for review before the pull request.
 11. **Docs.** README describes the live screen, its keys and the colours.
 
+## Added after review with the user
+
+12. **Views.** `kiu [all|prs|agents|ci]` (before or after the flags) shows only part of
+    the screen: `prs` ready to merge and pull requests, `agents` agent sessions, `ci`
+    Actions, runners and release/deploy. It applies to the live screen and `--once`;
+    `--json` is unchanged. Keys `1`–`4` switch view in the live screen; `tab` visits
+    only the boxes on screen. An unknown view exits 2 naming the valid ones.
+13. **More colour, same contrast.** Each box has its own accent (border and title):
+    agents purple, ready to merge green, pull requests blue, Actions orange, runners
+    teal, release/deploy pink; the focused box has a solid title and a stronger
+    border. In a row the status word is bold in its colour, the reference bold, the
+    reason coloured, the age and low-priority rows dimmed. Adaptive light/dark colours.
+14. **Release / deploy.** The deploys section is renamed "Release / deploy" and shows
+    the last deploy-workflow run on each repository's default branch. With nothing to
+    show (no `deploy_workflow`, or no repository has it) it is hidden; the `?` help and
+    the README explain what it is and how to turn it on. This replaces the empty-state
+    hint of criterion 7.
+15. **Runners only when useful.** Only self-hosted runners can be listed, with admin
+    access. The runners box (and `--once` section) appears only when at least one
+    self-hosted runner was read; "no access" and "no runners" are not shown.
+    `runners = false` in the config skips the runner calls entirely. Actions keeps
+    showing queued jobs, since waiting for a runner concerns everyone.
+16. **Small screens.** When not every box of the view fits at its minimum height, the
+    focused box is shown alone at full height (`tab` changes it), so no box becomes
+    unreachable. The header drops, in order, the quota, the long labels and the refresh
+    state before cutting anything. `--once` keeps lines within the terminal width,
+    moving the quota to its own line when needed.
+
 ## Not in this phase
 
 Mouse, opening pull requests in the browser, actions on GitHub (kiu stays read-only),

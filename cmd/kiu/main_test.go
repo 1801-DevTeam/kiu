@@ -36,7 +36,8 @@ func TestRunExitCodes(t *testing.T) {
 		{[]string{"--once", "--config", cfg}, noGH{}, 3, "not found on PATH"},
 		{[]string{"--json", "--config", cfg}, noGH{loggedOut: true}, 4, "not logged in"},
 		{[]string{"--config", cfg}, noGH{}, 2, "use --once or --json"},
-		{[]string{"--once", "extra"}, noGH{}, 2, "unexpected argument"},
+		{[]string{"--once", "extra"}, noGH{}, 2, "unknown view"},
+		{[]string{"prs", "--once", "extra"}, noGH{}, 2, "unexpected argument"},
 		{[]string{"--nope"}, noGH{}, 2, "flag provided but not defined"},
 	}
 	for _, c := range cases {

@@ -19,8 +19,10 @@ if any package, dependencies included, imports a networking library (`net`, `net
 ```sh
 go build -o kiu ./cmd/kiu
 ./kiu            # live screen
+./kiu prs        # only pull requests (views: all, prs, agents, ci)
 ./kiu --once     # plain-text snapshot (progress on stderr when it is a terminal)
-./kiu --json     # the same snapshot as JSON
+./kiu agents --once
+./kiu --json     # the whole snapshot as JSON
 ```
 
 ## The live screen
@@ -28,8 +30,19 @@ go build -o kiu ./cmd/kiu
 What needs you comes first: **Agents** waiting for an answer and pull requests
 **Ready to merge**. Then the other **Pull requests**, each with one reason it is
 blocked (`conflicts`, `CI failed`, `needs approval`, ...), and Dependabot updates folded
-into one line per repository. At the bottom, **Actions**, **Runners** and **Deploys**
-side by side (stacked on terminals narrower than 100 columns).
+into one line per repository. At the bottom, **Actions** (running and queued jobs),
+**Runners** and **Release / deploy** side by side (stacked on terminals narrower than
+100 columns).
+
+- **Runners** lists self-hosted runners only: GitHub-hosted ones cannot be listed, and
+  reading self-hosted ones needs admin access. The box is hidden when there are none
+  or access is denied; `runners = false` in the config skips them entirely.
+- **Release / deploy** shows, per repository, the last run of your deploy workflow on
+  the default branch. It appears once `deploy_workflow` is set (a workflow file name
+  such as `deploy.yml`); the same state is part of the ready-to-merge rule.
+
+Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`. Pass one
+as an argument (`kiu prs`, also with `--once`) or press `1`–`4` in the live screen.
 
 Every row starts with a status word, so colour is never the only signal: `ready`
 (green), `blocked` (amber), `failing` (red), `running` (blue), dimmed for low-priority
@@ -40,6 +53,7 @@ once); the screen fills in as the data arrives. Agents are re-read every 2 secon
 
 | Key | Action |
 |-----|--------|
+| `1` `2` `3` `4` | view: all, pull requests, agents, CI |
 | `q`, `ctrl+c` | quit |
 | `r` | refresh now |
 | `tab`, `shift+tab` | next / previous box |

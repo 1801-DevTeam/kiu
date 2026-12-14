@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,15 +44,34 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	}
 	fs := flag.NewFlagSet("kiu", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci] [--once | --json] [--config file]\n"+
+			"       kiu hook claude|codex\n\n"+
+			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
+			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
+		fs.PrintDefaults()
+	}
 	once := fs.Bool("once", false, "print one plain-text snapshot and exit")
 	asJSON := fs.Bool("json", false, "print one snapshot as JSON and exit")
 	cfgPath := fs.String("config", "", "config file (default $XDG_CONFIG_HOME/kiu/config.toml)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	// One optional view name, before or after the flags: kiu prs --once.
+	view := "all"
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "kiu: unexpected argument %q\n", fs.Arg(0))
-		return 2
+		view = fs.Arg(0)
+		if _, ok := output.Views[view]; !ok {
+			fmt.Fprintf(stderr, "kiu: unknown view %q; use %s\n", view, strings.Join(output.ViewNames, ", "))
+			return 2
+		}
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return 2
+		}
+		if fs.NArg() > 0 {
+			fmt.Fprintf(stderr, "kiu: unexpected argument %q\n", fs.Arg(0))
+			return 2
+		}
 	}
 
 	path := *cfgPath
@@ -76,7 +96,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			fmt.Fprintln(stderr, "kiu: the live screen needs a terminal; use --once or --json")
 			return 2
 		}
-		return live(ctx, cfg, client, stderr)
+		return live(ctx, cfg, client, view, stderr)
 	}
 
 	code := 0
@@ -109,7 +129,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 		if f, ok := stdout.(*os.File); ok && isTerminal(stdout) {
 			width, _, _ = xterm.GetSize(f.Fd())
 		}
-		err = output.Text(stdout, snap, width)
+		err = output.Text(stdout, snap, width, view)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "kiu:", err)
@@ -136,7 +156,7 @@ func isTerminal(v any) bool {
 }
 
 // live runs the full-screen view until the user quits.
-func live(ctx context.Context, cfg config.Config, client *gh.Client, stderr io.Writer) int {
+func live(ctx context.Context, cfg config.Config, client *gh.Client, view string, stderr io.Writer) int {
 	if os.Getenv("NO_COLOR") != "" {
 		lipgloss.SetColorProfile(termenv.Ascii)
 	}
@@ -161,7 +181,7 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, stderr io.W
 		Agents:   func(now time.Time) ([]model.Agent, string) { return readAgents(now, cfg.StaleAfter) },
 		Now:      time.Now,
 		Send:     func(msg tea.Msg) { p.Send(msg) },
-	})
+	}, view)
 	p = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP) // Bubble Tea handles SIGINT and SIGTERM

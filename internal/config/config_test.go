@@ -52,7 +52,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Refresh != 60*time.Second || c.RequestBudget != 60 || c.ActiveDays != 3 || c.RepoLimit != 30 ||
-		c.ApprovalRule.Enabled || c.DeployWorkflow != "" || len(c.Owners) != 0 {
+		c.ApprovalRule.Enabled || c.DeployWorkflow != "" || len(c.Owners) != 0 || !c.Runners {
 		t.Errorf("defaults: %+v", c)
 	}
 	if !c.Wants("any/repo") {
@@ -104,5 +104,22 @@ func TestDefaultPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "relative")
 	if p, _ := DefaultPath(); !strings.HasSuffix(p, ".config/kiu/config.toml") {
 		t.Errorf("relative XDG_CONFIG_HOME must be ignored, got %s", p)
+	}
+}
+
+func TestRunnersOff(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.toml")
+	if err := os.WriteFile(p, []byte("runners = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil || c.Runners {
+		t.Errorf("runners = false: %+v %v", c, err)
+	}
+	if err := os.WriteFile(p, []byte("runners = \"no\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "runners") {
+		t.Errorf("want an error naming runners, got %v", err)
 	}
 }

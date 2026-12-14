@@ -50,6 +50,7 @@ type (
 type box struct {
 	title    string
 	sections []string
+	accent   lipgloss.AdaptiveColor
 	offset   int
 }
 
@@ -74,18 +75,24 @@ type Model struct {
 	filter    string
 	filtering bool
 	help      bool
+	view      string
+	visible   []int // boxes on screen in the current view, in focus order
 }
 
 // New returns the model; ctx cancels a running refresh when the screen closes.
-func New(ctx context.Context, d Deps) *Model {
-	m := &Model{d: d, ctx: ctx, boxes: []box{
-		{title: "Agents", sections: []string{output.SecNotice, output.SecAgents}},
-		{title: "Ready to merge", sections: []string{output.SecReady}},
-		{title: "Pull requests", sections: []string{output.SecPRs}},
-		{title: "Actions", sections: []string{output.SecActions}},
-		{title: "Runners", sections: []string{output.SecRunners}},
-		{title: "Deploys", sections: []string{output.SecDeploys}},
+func New(ctx context.Context, d Deps, view string) *Model {
+	if _, ok := output.Views[view]; !ok {
+		view = "all"
+	}
+	m := &Model{d: d, ctx: ctx, view: view, boxes: []box{
+		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple},
+		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood},
+		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning},
+		{title: "Actions", sections: []string{output.SecActions}, accent: colOrange},
+		{title: "Runners", sections: []string{output.SecRunners}, accent: colTeal},
+		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink},
 	}}
+	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
 	m.agents, m.agentsErr = d.Agents(d.Now())
 	return m
 }
@@ -165,15 +172,20 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	b := &m.boxes[m.focus]
+	if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] >= '1' && int(k.Runes[0]-'1') < len(output.ViewNames) {
+		m.view = output.ViewNames[k.Runes[0]-'1']
+		m.resetOffsets()
+		return nil // the focus moves to a visible box in View
+	}
 	switch k.String() {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "r":
 		return m.start()
 	case "tab":
-		m.focus = (m.focus + 1) % len(m.boxes)
+		m.moveFocus(1)
 	case "shift+tab":
-		m.focus = (m.focus + len(m.boxes) - 1) % len(m.boxes)
+		m.moveFocus(-1)
 	case "down", "j":
 		b.offset++
 	case "up", "k":
@@ -197,6 +209,20 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	return nil // offsets are clamped in View
 }
 
+// moveFocus moves to the next or previous box on screen.
+func (m *Model) moveFocus(step int) {
+	if len(m.visible) == 0 {
+		return
+	}
+	at := 0
+	for i, b := range m.visible {
+		if b == m.focus {
+			at = i
+		}
+	}
+	m.focus = m.visible[(at+step+len(m.visible))%len(m.visible)]
+}
+
 func (m *Model) resetOffsets() {
 	for i := range m.boxes {
 		m.boxes[i].offset = 0
@@ -210,8 +236,11 @@ var (
 	colGood    = lipgloss.AdaptiveColor{Light: "#1a7f37", Dark: "#3fb950"}
 	colRunning = lipgloss.AdaptiveColor{Light: "#0969da", Dark: "#58a6ff"}
 	colDim     = lipgloss.AdaptiveColor{Light: "#59636e", Dark: "#9198a1"}
-	colBorder  = lipgloss.AdaptiveColor{Light: "#afb8c1", Dark: "#3d444d"}
-	colFocus   = lipgloss.AdaptiveColor{Light: "#0969da", Dark: "#58a6ff"}
+	colPurple  = lipgloss.AdaptiveColor{Light: "#8250df", Dark: "#bc8cff"}
+	colOrange  = lipgloss.AdaptiveColor{Light: "#bc4c00", Dark: "#f0883e"}
+	colTeal    = lipgloss.AdaptiveColor{Light: "#1b7c83", Dark: "#39c5cf"}
+	colPink    = lipgloss.AdaptiveColor{Light: "#bf3989", Dark: "#f778ba"}
+	colOnTitle = lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#0d1117"} // text on an accent
 
 	toneColor = map[output.Tone]lipgloss.TerminalColor{
 		output.Alert: colAlert, output.Warn: colWarn, output.Good: colGood,
@@ -244,26 +273,21 @@ func (m *Model) View() string {
 		f := strings.ToLower(m.filter)
 		kept := rows[:0:0]
 		for _, r := range rows {
-			if strings.Contains(strings.ToLower(r.Status+" "+r.Ref+" "+r.Title+" "+r.Reason), f) {
+			if r.Section == output.SecNotice ||
+				strings.Contains(strings.ToLower(r.Status+" "+r.Ref+" "+r.Title+" "+r.Reason), f) {
 				kept = append(kept, r)
 			}
 		}
 		rows = kept
 	}
-
-	header := m.header(s, now, w)
-	help := m.helpLine(w)
-	bodyH := h - 1 - lipgloss.Height(help)
-
-	// Rows of boxes: [Agents, Ready] [Pull requests] [Actions, Runners, Deploys];
-	// every box on its own row when narrow.
-	layout := [][]int{{0, 1}, {2}, {3, 4, 5}}
-	if w < wideMin {
-		layout = [][]int{{0}, {1}, {2}, {3}, {4}, {5}}
-	}
 	content := make([][]output.Row, len(m.boxes))
-	for i, b := range m.boxes {
-		for _, r := range rows {
+	var notices []output.Row
+	for _, r := range rows {
+		if r.Section == output.SecNotice {
+			notices = append(notices, r)
+			continue
+		}
+		for i, b := range m.boxes {
 			for _, sec := range b.sections {
 				if r.Section == sec {
 					content[i] = append(content[i], r)
@@ -271,21 +295,52 @@ func (m *Model) View() string {
 			}
 		}
 	}
+
+	// Fixed parts: header, notices (at most 2 lines), help.
+	top := []string{m.header(s, now, w)}
+	for i, n := range notices {
+		if i == 2 {
+			break
+		}
+		top = append(top, paintCells(n, output.FormatCells([]output.Row{n}, w)[0]))
+	}
+	help := m.helpLine(w)
+	bodyH := h - len(top) - lipgloss.Height(help)
+	if bodyH < minBox {
+		return strings.Join(append(top[:1], ansi.Truncate("terminal too small", w, "…")), "\n")
+	}
+
+	layout := m.layout(w, content)
+	m.visible = m.visible[:0]
+	for _, line := range layout {
+		m.visible = append(m.visible, line...)
+	}
+	if !contains(m.visible, m.focus) {
+		m.focus = m.visible[0]
+	}
+
 	heights := make([]int, len(layout))
+	need := 0
+	grow := 0
 	for i, line := range layout {
 		for _, bi := range line {
 			heights[i] = max(heights[i], len(content[bi])+2)
 		}
 		heights[i] = max(heights[i], minBox)
-	}
-	fit(heights, bodyH, 1) // the pull request row takes what is left
-
-	var out []string
-	out = append(out, header)
-	for i, line := range layout {
-		if heights[i] == 0 {
-			continue
+		if heights[i] > heights[grow] {
+			grow = i
 		}
+		need += minBox
+	}
+	if need > bodyH {
+		// Not every box fits even at its minimum: show the focused one alone.
+		layout, heights = [][]int{{m.focus}}, []int{bodyH}
+	} else {
+		fit(heights, bodyH, grow)
+	}
+
+	out := top
+	for i, line := range layout {
 		widths := split(w, len(line))
 		var cells []string
 		for j, bi := range line {
@@ -297,9 +352,57 @@ func (m *Model) View() string {
 	return strings.Join(out, "\n")
 }
 
+// layout returns the rows of boxes for the current view and width. The
+// runners and release/deploy boxes are left out when they have nothing to show.
+func (m *Model) layout(w int, content [][]output.Row) [][]int {
+	var layout [][]int
+	switch m.view {
+	case "prs":
+		layout = [][]int{{1}, {2}}
+	case "agents":
+		layout = [][]int{{0}}
+	case "ci":
+		layout = [][]int{{3}, {4, 5}}
+	default:
+		layout = [][]int{{0, 1}, {2}, {3, 4, 5}}
+	}
+	if w < wideMin { // narrow: every box on its own row
+		var flat [][]int
+		for _, line := range layout {
+			for _, b := range line {
+				flat = append(flat, []int{b})
+			}
+		}
+		layout = flat
+	}
+	var out [][]int
+	for _, line := range layout {
+		var kept []int
+		for _, b := range line {
+			if (b == 4 || b == 5) && len(content[b]) == 0 { // runners, release/deploy
+				continue
+			}
+			kept = append(kept, b)
+		}
+		if len(kept) > 0 {
+			out = append(out, kept)
+		}
+	}
+	return out
+}
+
+func contains(list []int, x int) bool {
+	for _, v := range list {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
 // fit makes the heights add up to total: it shrinks the tallest rows down to
-// minBox, then gives any space left to row grow. Rows that still do not fit
-// get height 0 and are not drawn.
+// minBox, then gives the space left to row grow. The caller checks that
+// len(heights)*minBox <= total.
 func fit(heights []int, total, grow int) {
 	sum := func() int {
 		n := 0
@@ -316,16 +419,9 @@ func fit(heights []int, total, grow int) {
 			}
 		}
 		if heights[tallest] <= minBox {
-			// Every row is at its minimum: drop rows from the bottom.
-			for i := len(heights) - 1; i >= 0 && sum() > total; i-- {
-				heights[i] = 0
-			}
 			break
 		}
 		heights[tallest]--
-	}
-	if grow >= len(heights) {
-		grow = len(heights) - 1
 	}
 	if d := total - sum(); d > 0 {
 		heights[grow] += d
@@ -342,15 +438,11 @@ func split(width, n int) []int {
 	return out
 }
 
+// header shows the totals on the left and quota and refresh state on the
+// right. When the line is too narrow it drops, in order: the quota, the long
+// labels, the refresh state.
 func (m *Model) header(s model.Snapshot, now time.Time, w int) string {
 	sum := output.Summarise(s)
-	parts := []string{
-		bold.Render("kiu"),
-		count(sum.Waiting, "agents waiting", colAlert),
-		count(sum.Ready, "ready to merge", colGood),
-		count(sum.Blocked, "blocked", colWarn),
-		count(sum.Running, "running", colRunning),
-	}
 	state := ""
 	switch {
 	case m.refreshing && m.progress.Stage == "owners":
@@ -362,13 +454,31 @@ func (m *Model) header(s model.Snapshot, now time.Time, w int) string {
 	case !m.refreshedAt.IsZero():
 		state = "refreshed " + ago(now.Sub(m.refreshedAt)) + " ago"
 	}
-	right := strings.TrimPrefix(strings.Join([]string{output.Quota(s), state}, " · "), " · ")
-	left := strings.Join(parts, "   ")
-	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 2 {
-		return ansi.Truncate(left+"  "+right, w, "…")
+	long := []string{"agents waiting", "ready to merge", "blocked", "running"}
+	short := []string{"waiting", "ready", "blocked", "running"}
+	quota := output.Quota(s)
+	for _, try := range []struct {
+		labels []string
+		right  string
+	}{
+		{long, strings.TrimPrefix(quota+" · "+state, " · ")},
+		{long, state},
+		{short, state},
+		{short, ""},
+	} {
+		left := bold.Render("kiu") + "  " + strings.Join([]string{
+			count(sum.Waiting, try.labels[0], colAlert),
+			count(sum.Ready, try.labels[1], colGood),
+			count(sum.Blocked, try.labels[2], colWarn),
+			count(sum.Running, try.labels[3], colRunning),
+		}, "  ")
+		right := strings.TrimSuffix(try.right, " · ")
+		gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+		if gap >= 2 {
+			return left + strings.Repeat(" ", gap) + lipgloss.NewStyle().Foreground(colDim).Render(right)
+		}
 	}
-	return left + strings.Repeat(" ", gap) + lipgloss.NewStyle().Foreground(colDim).Render(right)
+	return ansi.Truncate(fmt.Sprintf("kiu %d/%d/%d/%d", sum.Waiting, sum.Ready, sum.Blocked, sum.Running), w, "…")
 }
 
 func count(n int, label string, c lipgloss.TerminalColor) string {
@@ -379,56 +489,65 @@ func count(n int, label string, c lipgloss.TerminalColor) string {
 	return st.Render(fmt.Sprintf("%d %s", n, label))
 }
 
+// helpLine shows the views (the current one highlighted) and the keys.
 func (m *Model) helpLine(w int) string {
 	dim := lipgloss.NewStyle().Foreground(colDim)
 	if m.filtering {
 		return ansi.Truncate("filter: "+m.filter+"▌   enter keep · esc clear", w, "…")
 	}
-	line := "q quit · r refresh · tab next box · ↑↓ scroll · / filter · ? help"
+	var tabs []string
+	for i, v := range output.ViewNames {
+		label := fmt.Sprintf(" %d %s ", i+1, v)
+		if v == m.view {
+			tabs = append(tabs, lipgloss.NewStyle().Bold(true).Reverse(true).Render(label))
+		} else {
+			tabs = append(tabs, dim.Render(label))
+		}
+	}
+	keys := "q quit · r refresh · tab box · ↑↓ scroll · / filter · ? help"
 	if m.filter != "" {
-		line = "filter: " + m.filter + " (esc clears) · " + line
+		keys = "filter: " + m.filter + " (esc clears) · " + keys
+	}
+	line := strings.Join(tabs, "") + "  " + dim.Render(keys)
+	if lipgloss.Width(line) > w {
+		line = ansi.Truncate(line, w, "…")
 	}
 	if !m.help {
-		return dim.Render(ansi.Truncate(line, w, "…"))
+		return line
 	}
 	full := []string{
-		"q, ctrl+c  quit                 r          refresh now",
-		"tab        next box             shift+tab  previous box",
-		"↑ ↓ j k    scroll one row       PgUp PgDn  scroll a page",
-		"g G        top / bottom         /          filter every box (enter keeps, esc clears)",
-		"?          hide this help       colours: green ready · amber blocked · red failing · blue running",
+		"1 2 3 4    view: all, pull requests, agents, CI (also: kiu prs, kiu agents, kiu ci)",
+		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
+		"↑ ↓ j k    scroll · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
+		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
+		"release / deploy shows the last run of deploy_workflow on main; set it in config.toml",
 	}
 	for i := range full {
-		full[i] = ansi.Truncate(full[i], w, "…")
+		full[i] = dim.Render(ansi.Truncate(full[i], w, "…"))
 	}
-	return dim.Render(strings.Join(full, "\n"))
+	return strings.Join(append(full, line), "\n")
 }
 
-// box draws one panel of exactly w × h cells, title in the top border and the
-// scroll position in the bottom one.
+// box draws one panel of exactly w × h cells, the title in the top border
+// and the scroll position in the bottom one.
 func (m *Model) box(i int, rows []output.Row, w, h int) string {
-	if h <= 0 {
-		return ""
-	}
 	b := &m.boxes[i]
-	inner := h - 2
-	if inner < 0 {
-		inner = 0
-	}
+	inner := max(h-2, 0)
 	b.offset = min(max(b.offset, 0), max(len(rows)-inner, 0))
 	visible := rows[b.offset:min(b.offset+inner, len(rows))]
 
-	border := lipgloss.NewStyle().Foreground(colBorder)
-	if i == m.focus {
-		border = lipgloss.NewStyle().Foreground(colFocus).Bold(true)
+	focused := i == m.focus
+	border := lipgloss.NewStyle().Foreground(b.accent)
+	if !focused {
+		border = border.Faint(true)
 	}
+	edge := border.Render("│")
 	textW := max(w-4, 1)
-	lines := output.Format(visible, textW)
 	var body []string
-	for j, r := range visible {
-		body = append(body, border.Render("│")+" "+paint(r, lines[j])+" "+border.Render("│"))
+	for j, cells := range output.FormatCells(visible, textW) {
+		body = append(body, edge+" "+paintCells(visible[j], cells)+" "+edge)
 	}
-	blank := border.Render("│") + strings.Repeat(" ", max(w-2, 0)) + border.Render("│")
+	blank := edge + strings.Repeat(" ", max(w-2, 0)) + edge
 	for len(body) < inner {
 		body = append(body, blank)
 	}
@@ -439,19 +558,49 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 			items++
 		}
 	}
-	title := fmt.Sprintf(" %s %d ", b.title, items)
-	top := "╭─" + ansi.Truncate(title, max(w-4, 0), "…")
-	top += strings.Repeat("─", max(w-1-ansi.StringWidth(top), 0)) + "╮"
-	bottom := "╰"
+	title := ansi.Truncate(fmt.Sprintf(" %s %d ", b.title, items), max(w-4, 0), "…")
+	titleStyle := lipgloss.NewStyle().Foreground(b.accent).Bold(true)
+	if focused {
+		titleStyle = lipgloss.NewStyle().Background(b.accent).Foreground(colOnTitle).Bold(true)
+	}
+	top := border.Render("╭─") + titleStyle.Render(title) +
+		border.Render(strings.Repeat("─", max(w-3-ansi.StringWidth(title), 0))+"╮")
+	pos := ""
 	if len(rows) > inner && inner > 0 {
-		pos := fmt.Sprintf(" %d–%d of %d ", b.offset+1, b.offset+len(visible), len(rows))
-		bottom += strings.Repeat("─", max(w-2-ansi.StringWidth(pos)-1, 0)) + pos + "─"
+		pos = fmt.Sprintf(" %d–%d of %d ", b.offset+1, b.offset+len(visible), len(rows))
 	}
-	bottom += strings.Repeat("─", max(w-1-ansi.StringWidth(bottom), 0)) + "╯"
-	if w < 2 {
-		return ""
+	fill := max(w-3-ansi.StringWidth(pos), 0)
+	bottom := border.Render("╰"+strings.Repeat("─", fill)) + lipgloss.NewStyle().Foreground(b.accent).Render(pos) + border.Render("─╯")
+	if pos == "" {
+		bottom = border.Render("╰" + strings.Repeat("─", max(w-2, 0)) + "╯")
 	}
-	return strings.Join(append(append([]string{border.Render(top)}, body...), border.Render(bottom)), "\n")
+	return strings.Join(append(append([]string{top}, body...), bottom), "\n")
+}
+
+// paintCells colours a formatted row so the eye finds the state: the status
+// word (bold) and the reason in the tone's colour, the reference bold, the
+// age dimmed, the title plain. Dimmed rows are dimmed whole.
+func paintCells(r output.Row, cells []output.Cell) string {
+	tone, hasTone := toneColor[r.Tone]
+	dim := lipgloss.NewStyle().Foreground(colDim)
+	parts := make([]string, len(cells))
+	for i, c := range cells {
+		st := lipgloss.NewStyle()
+		switch {
+		case r.Tone == output.Dim:
+			st = dim
+		case c.Kind == output.KStatus && hasTone:
+			st = st.Foreground(tone).Bold(true)
+		case (c.Kind == output.KReason || c.Kind == output.KNote) && hasTone:
+			st = st.Foreground(tone)
+		case c.Kind == output.KRef:
+			st = st.Bold(true)
+		case c.Kind == output.KAge:
+			st = dim
+		}
+		parts[i] = st.Render(c.Text)
+	}
+	return strings.Join(parts, "  ")
 }
 
 func ago(d time.Duration) string {
@@ -462,30 +611,4 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%dm", int(d/time.Minute))
 	}
 	return fmt.Sprintf("%dh", int(d/time.Hour))
-}
-
-// paint colours a formatted row so the eye finds the state: the status word
-// (bold) and the reason take the tone's colour, the rest stays plain. Dimmed
-// rows are dimmed whole.
-func paint(r output.Row, line string) string {
-	c, ok := toneColor[r.Tone]
-	if !ok {
-		return line
-	}
-	st := lipgloss.NewStyle().Foreground(c)
-	if r.Tone == output.Dim || r.Status == "" {
-		return st.Render(line)
-	}
-	n := len(r.Status)
-	if !strings.HasPrefix(line, r.Status) {
-		return st.Render(line)
-	}
-	head, rest := line[:n], line[n:]
-	out := st.Bold(true).Render(head)
-	if r.Reason != "" {
-		if i := strings.LastIndex(rest, r.Reason); i >= 0 {
-			return out + rest[:i] + st.Render(r.Reason) + rest[i+len(r.Reason):]
-		}
-	}
-	return out + rest
 }

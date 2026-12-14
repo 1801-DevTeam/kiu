@@ -42,8 +42,19 @@ const (
 	SecPRs     = "PULL REQUESTS"
 	SecActions = "ACTIONS"
 	SecRunners = "RUNNERS"
-	SecDeploys = "DEPLOYS"
+	SecDeploys = "RELEASE / DEPLOY"
 )
+
+// Views name the sections each view shows. "all" is the default.
+var Views = map[string][]string{
+	"all":    {SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys},
+	"prs":    {SecNotice, SecReady, SecPRs},
+	"agents": {SecNotice, SecAgents},
+	"ci":     {SecNotice, SecActions, SecRunners, SecDeploys},
+}
+
+// ViewNames lists the views in key order (1, 2, 3, 4).
+var ViewNames = []string{"all", "prs", "agents", "ci"}
 
 // Row is one row of a section, already sanitised. Status, Ref, Reason and Age
 // are aligned columns; Title takes the remaining width and is cut with "…".
@@ -106,24 +117,34 @@ func Quota(s model.Snapshot) string {
 	return strings.Join(parts, " · ")
 }
 
-// Header is the first line of --once.
-func Header(s model.Snapshot) string {
-	sum := Summarise(s)
-	h := fmt.Sprintf("kiu — %d agents waiting · %d ready to merge · %d blocked · %d running",
-		sum.Waiting, sum.Ready, sum.Blocked, sum.Running)
-	if q := Quota(s); q != "" {
-		h += " · " + q
-	}
-	return h
-}
-
 // Text writes a plain-text snapshot: the header, then each section with its
 // rows in aligned columns. width cuts titles to fit; 0 means no limit.
-func Text(w io.Writer, s model.Snapshot, width int) error {
+func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 	var b strings.Builder
-	b.WriteString(Header(s) + "\n")
+	sum := Summarise(s)
+	head := fmt.Sprintf("kiu — %d agents waiting · %d ready to merge · %d blocked · %d running",
+		sum.Waiting, sum.Ready, sum.Blocked, sum.Running)
+	if q := Quota(s); q != "" {
+		if width > 0 && ansi.StringWidth(head+" · "+q) > width {
+			head += "\n" + q // keep both readable instead of wrapping mid-word
+		} else {
+			head += " · " + q
+		}
+	}
+	if width > 0 {
+		lines := strings.Split(head, "\n")
+		for i := range lines {
+			lines[i] = ansi.Truncate(lines[i], width, "…")
+		}
+		head = strings.Join(lines, "\n")
+	}
+	b.WriteString(head + "\n")
 	rows := Rows(s, s.GeneratedAt)
-	for _, sec := range []string{SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys} {
+	sections, ok := Views[view]
+	if !ok {
+		sections = Views["all"]
+	}
+	for _, sec := range sections {
 		var in []Row
 		for _, r := range rows {
 			if r.Section == sec {
@@ -150,63 +171,127 @@ func Text(w io.Writer, s model.Snapshot, width int) error {
 	return err
 }
 
-// Format lays rows out in aligned columns. With width > 0 every line is at
-// most width cells and titles are cut with "…"; with 0 nothing is cut.
+// Kind tells which column a cell is.
+type Kind int
+
+const (
+	KStatus Kind = iota
+	KRef
+	KTitle
+	KReason
+	KAge
+	KNote // a free-text row
+)
+
+// Cell is one padded column of a formatted row; cells are joined by two spaces.
+type Cell struct {
+	Kind Kind
+	Text string
+}
+
+// Line joins the cells of a row.
+func Line(cells []Cell) string {
+	parts := make([]string, len(cells))
+	for i, c := range cells {
+		parts[i] = c.Text
+	}
+	return strings.Join(parts, "  ")
+}
+
+// Format lays rows out in aligned columns. With width > 0 every line is
+// exactly width cells and titles are cut with "…"; with 0 nothing is cut.
 func Format(rows []Row, width int) []string {
+	out := make([]string, 0, len(rows))
+	for _, c := range FormatCells(rows, width) {
+		out = append(out, Line(c))
+	}
+	return out
+}
+
+// FormatCells is Format, keeping the columns apart so they can be coloured.
+func FormatCells(rows []Row, width int) [][]Cell {
 	var ws, wr, wn, wa, wt int
 	for _, r := range rows {
-		if r.Status != "" || r.Ref != "" {
-			wt = max(wt, ansi.StringWidth(r.Title))
+		if r.Status == "" && r.Ref == "" {
+			continue
 		}
+		wt = max(wt, ansi.StringWidth(r.Title))
 		ws = max(ws, ansi.StringWidth(r.Status))
 		wr = max(wr, ansi.StringWidth(r.Ref))
 		wn = max(wn, ansi.StringWidth(r.Reason))
 		wa = max(wa, ansi.StringWidth(r.Age))
 	}
-	out := make([]string, 0, len(rows))
+	out := make([][]Cell, 0, len(rows))
 	for _, r := range rows {
 		if r.Status == "" && r.Ref == "" { // a note: free text, not columns
 			line := r.Title
 			if width > 0 {
 				line = pad(ansi.Truncate(line, width, "…"), width)
 			}
-			out = append(out, line)
+			out = append(out, []Cell{{KNote, line}})
 			continue
 		}
-		var cols []string
+		var left, right []Cell
 		if ws > 0 {
-			cols = append(cols, pad(r.Status, ws))
+			left = append(left, Cell{KStatus, pad(r.Status, ws)})
 		}
 		if wr > 0 {
-			cols = append(cols, pad(r.Ref, wr))
+			left = append(left, Cell{KRef, pad(r.Ref, wr)})
 		}
-		fixed := strings.Join(cols, "  ")
-		tail := ""
 		if wn > 0 {
-			tail += "  " + pad(r.Reason, wn)
+			right = append(right, Cell{KReason, pad(r.Reason, wn)})
 		}
 		if wa > 0 {
-			tail += "  " + padLeft(r.Age, wa)
+			right = append(right, Cell{KAge, padLeft(r.Age, wa)})
 		}
 		title := r.Title
-		sep := ""
-		if fixed != "" {
-			sep = "  "
-		}
 		if width > 0 {
-			room := width - ansi.StringWidth(fixed) - len(sep) - ansi.StringWidth(tail)
+			room := width - cellsWidth(left) - cellsWidth(right) - 2*(len(left)+len(right))
 			if room < 8 { // too narrow for columns: drop the right ones
-				tail, room = "", width-ansi.StringWidth(fixed)-len(sep)
+				right = nil
+				room = width - cellsWidth(left) - 2*len(left)
 			}
 			title = pad(ansi.Truncate(title, max(room, 0), "…"), max(room, 0))
-		} else if tail != "" {
+		} else if len(right) > 0 {
 			title = pad(title, wt) // no width limit: align the right columns anyway
 		}
-		line := fixed + sep + title + tail
+		cells := append(append(left, Cell{KTitle, title}), right...)
 		if width > 0 {
-			line = ansi.Truncate(line, width, "…")
+			cells = fitCells(cells, width)
 		}
-		out = append(out, line)
+		out = append(out, cells)
+	}
+	return out
+}
+
+func cellsWidth(cells []Cell) int {
+	n := 0
+	for _, c := range cells {
+		n += ansi.StringWidth(c.Text)
+	}
+	return n
+}
+
+// fitCells cuts cells from the left so the joined line is exactly width cells.
+func fitCells(cells []Cell, width int) []Cell {
+	left := width
+	var out []Cell
+	for i, c := range cells {
+		if i > 0 {
+			if left < 2 {
+				break
+			}
+			left -= 2
+		}
+		t := ansi.Truncate(c.Text, left, "")
+		left -= ansi.StringWidth(t)
+		out = append(out, Cell{c.Kind, t})
+		if left <= 0 {
+			break
+		}
+	}
+	if left > 0 { // pad the last cell up to the width
+		out[len(out)-1].Text += strings.Repeat(" ", left)
 	}
 	return out
 }
@@ -355,6 +440,9 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 				row.Section, row.Status, row.Tone = SecReady, "ready", Good
 			default:
 				row.Reason, row.Status, row.Tone = Reason(p.NotReadyBecause)
+				if row.Reason == row.Status { // "draft draft"
+					row.Reason = ""
+				}
 			}
 			out = append(out, row)
 		}
@@ -393,16 +481,15 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 	}
 
 	// Runners.
+	// Only self-hosted runners can be listed (and only with admin access), so
+	// the section shows groups that have at least one; the rest is left out.
 	for _, g := range s.Runners {
+		if len(g.Runners) == 0 {
+			continue
+		}
 		scope := short(g.Scope)
 		if len(s.Owners) == 1 && strings.EqualFold(g.Scope, s.Owners[0].Login) {
 			scope = "" // the only owner: nothing to tell apart
-		}
-		switch {
-		case g.NoAccess:
-			out = append(out, Row{Section: SecRunners, Status: "no access", Tone: Dim, Ref: scope})
-		case len(g.Runners) == 0:
-			out = append(out, Row{Section: SecRunners, Status: "none", Tone: Dim, Ref: scope})
 		}
 		list := append([]model.Runner(nil), g.Runners...)
 		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
@@ -423,14 +510,14 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		}
 	}
 
-	// Deploys.
-	shown := false
+	// Release / deploy: the latest run of the deploy workflow on each default
+	// branch. Without deploy_workflow there is nothing here and the section is
+	// left out.
 	for _, r := range s.Repos {
 		for _, d := range r.Deploys {
-			if d.State == "not_configured" {
+			if d.State == "not_configured" || (r.DefaultBranch != "" && d.Branch != r.DefaultBranch) {
 				continue
 			}
-			shown = true
 			row := Row{Section: SecDeploys, Ref: short(r.FullName), Title: Sanitize(d.Branch)}
 			if !d.UpdatedAt.IsZero() {
 				row.Age = age(d.UpdatedAt, now)
@@ -454,9 +541,6 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			}
 			out = append(out, row)
 		}
-	}
-	if !shown {
-		note(SecDeploys, Dim, "no deploys tracked — set deploy_workflow (a file such as deploy.yml) in config.toml")
 	}
 	return out
 }

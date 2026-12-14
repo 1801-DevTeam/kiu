@@ -70,7 +70,7 @@ func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
 		t.Errorf("code %d", code)
 	}
 	text := out.String()
-	for _, want := range []string{"2 agents waiting", "claude  api-server  needs permission: Bash", "codex   web-app  turn finished", "! GitHub: the GitHub CLI (gh) was not found"} {
+	for _, want := range []string{"2 agents waiting", "needs permission  claude  api-server  Bash", "finished          codex   web-app", "GitHub: the GitHub CLI (gh) was not found"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}

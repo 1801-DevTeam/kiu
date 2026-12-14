@@ -11,15 +11,41 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 `kiu` runs entirely on your machine. It opens no network connection of its own: GitHub
 data comes only from your installed [GitHub CLI](https://cli.github.com) (`gh api`,
 read-only calls, with your existing `gh` login). No telemetry, no update check. CI fails
-if any package imports a networking library.
+if any package, dependencies included, imports a networking library (`net`, `net/http`,
+`crypto/tls`, ...); only the pure parsers `net/url` and `net/netip` are allowed.
 
 ## Try it
 
 ```sh
 go build -o kiu ./cmd/kiu
-./kiu --once     # plain-text snapshot
+./kiu            # live screen
+./kiu --once     # plain-text snapshot (progress on stderr when it is a terminal)
 ./kiu --json     # the same snapshot as JSON
 ```
+
+## The live screen
+
+What needs you comes first: **Agents** waiting for an answer and pull requests
+**Ready to merge**. Then the other **Pull requests**, each with one reason it is
+blocked (`conflicts`, `CI failed`, `needs approval`, ...), and Dependabot updates folded
+into one line per repository. At the bottom, **Actions**, **Runners** and **Deploys**
+side by side (stacked on terminals narrower than 100 columns).
+
+Every row starts with a status word, so colour is never the only signal: `ready`
+(green), `blocked` (amber), `failing` (red), `running` (blue), dimmed for low-priority
+or stale items. Colours read on dark and light backgrounds; `NO_COLOR=1` turns them off.
+
+GitHub is read every `refresh_seconds` in the background (at most 4 `gh` processes at
+once); the screen fills in as the data arrives. Agents are re-read every 2 seconds.
+
+| Key | Action |
+|-----|--------|
+| `q`, `ctrl+c` | quit |
+| `r` | refresh now |
+| `tab`, `shift+tab` | next / previous box |
+| `↑ ↓`, `j k`, `PgUp PgDn`, `g G` | scroll the focused box |
+| `/` | filter every box (`enter` keeps it, `esc` clears it) |
+| `?` | full help |
 
 Optional configuration: `$XDG_CONFIG_HOME/kiu/config.toml` (default
 `~/.config/kiu/config.toml`):

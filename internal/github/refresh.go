@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/1801-DevTeam/kiucli/internal/approval"
@@ -38,6 +39,24 @@ type Fetcher struct {
 	backoffUntil  time.Time
 	rate          model.RateLimit
 	notConfigured map[string]time.Time
+
+	// Progress, when set, is called as a refresh advances, from any goroutine
+	// but never concurrently.
+	Progress func(Progress)
+
+	workers int // repository jobs run at once; tests set 1 for a fixed order
+
+	mu sync.Mutex // guards the cycle, rate and notConfigured during a refresh
+}
+
+// Progress reports how far a refresh is.
+type Progress struct {
+	Stage string // "owners" or "repositories"
+	Done  int
+	Total int
+	// Partial, once the pull requests are read, is a snapshot whose Actions and
+	// deploy data are still being read. It is a copy owned by the receiver.
+	Partial *model.Snapshot
 }
 
 // NewFetcher returns a fetcher; now may be nil for time.Now.
@@ -45,7 +64,7 @@ func NewFetcher(c *gh.Client, cfg config.Config, now func() time.Time) *Fetcher 
 	if now == nil {
 		now = time.Now
 	}
-	return &Fetcher{gh: c, cfg: cfg, now: now, owners: cfg.Owners, interval: cfg.Refresh, notConfigured: map[string]time.Time{}}
+	return &Fetcher{gh: c, cfg: cfg, now: now, owners: cfg.Owners, interval: cfg.Refresh, notConfigured: map[string]time.Time{}, workers: gh.MaxParallel}
 }
 
 // Interval is the delay before the next refresh (longer while backing off).
@@ -75,13 +94,46 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		f.owners = owners
 	}
 
+	// Progress is counted and reported under one lock, so reports arrive in order.
+	var progressMu sync.Mutex
+	report := func(p Progress) {
+		if f.Progress != nil {
+			f.Progress(p)
+		}
+	}
+	step := func(stage string, done *int, total int) {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		*done++
+		report(Progress{Stage: stage, Done: *done, Total: total})
+	}
+
+	// Owners in parallel; the gh client limits how many processes run at once.
+	type ownerResult struct {
+		owner model.Owner
+		repos []model.Repo
+	}
+	results := make([]ownerResult, len(f.owners))
+	var wg sync.WaitGroup
+	var doneOwners int
+	report(Progress{Stage: "owners", Total: len(f.owners)})
+	for i, login := range f.owners {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			o, rs := f.refreshOwner(ctx, cy, login, now)
+			results[i] = ownerResult{o, rs}
+			step("owners", &doneOwners, len(f.owners))
+		}()
+	}
+	wg.Wait()
+
 	repoByName := map[string]*model.Repo{}
 	var repos []*model.Repo
-	for _, login := range f.owners {
-		owner, ownerRepos := f.refreshOwner(ctx, cy, login, now)
-		snap.Owners = append(snap.Owners, owner)
-		for i := range ownerRepos {
-			r := &ownerRepos[i]
+	for _, res := range results {
+		snap.Owners = append(snap.Owners, res.owner)
+		for i := range res.repos {
+			r := &res.repos[i]
 			if _, dup := repoByName[r.FullName]; dup || !f.cfg.Wants(r.FullName) {
 				continue
 			}
@@ -100,22 +152,54 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		return repos[i].PushedAt.After(repos[j].PushedAt)
 	})
 	activeSince := now.Add(-time.Duration(f.cfg.ActiveDays) * 24 * time.Hour)
-	runnersDone := false
+
+	partial := snap
+	partial.Partial = true
+	partial.Repos = copyRepos(repos)
+	partial.Runners = f.prev.Runners
+	partial.RateLimit = f.rateSnapshot()
+
+	// Jobs run in priority order on MaxParallel workers.
+	var jobs []func()
+	runnersQueued := false
+	queueRunners := func() {
+		jobs = append(jobs, func() { snap.Runners = f.refreshRunners(ctx, cy, snap.Owners, now) })
+		runnersQueued = true
+	}
 	for _, r := range repos {
-		if len(r.PullRequests) == 0 && !runnersDone {
-			snap.Runners = f.refreshRunners(ctx, cy, snap.Owners, now)
-			runnersDone = true
+		if len(r.PullRequests) == 0 && !runnersQueued {
+			queueRunners()
 		}
 		if len(r.PullRequests) > 0 || r.PushedAt.After(activeSince) {
-			f.refreshActions(ctx, cy, r, now)
+			jobs = append(jobs, func() { f.refreshActions(ctx, cy, r, now) })
 		} else {
 			// Inactive: its Actions and deploys are not watched.
 			r.Actions, r.Runs, r.Deploys, r.MayBeIncomplete = model.Status{}, nil, nil, false
 		}
 	}
-	if !runnersDone {
-		snap.Runners = f.refreshRunners(ctx, cy, snap.Owners, now)
+	if !runnersQueued {
+		queueRunners()
 	}
+	report(Progress{Stage: "repositories", Total: len(jobs), Partial: &partial})
+	queue := make(chan func())
+	var doneJobs int
+	// Calls already running when GitHub starts refusing still finish; later
+	// ones are skipped.
+	for range f.workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range queue {
+				job()
+				step("repositories", &doneJobs, len(jobs))
+			}
+		}()
+	}
+	for _, job := range jobs {
+		queue <- job
+	}
+	close(queue)
+	wg.Wait()
 
 	snap.Repos = []model.Repo{}
 	for _, r := range repos {
@@ -143,6 +227,8 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		f.interval = f.cfg.Refresh
 		f.backoffUntil = time.Time{}
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.rate.Interval = f.interval
 	f.rate.BackoffUntil = f.backoffUntil
 	snap.RateLimit = f.rate
@@ -153,10 +239,13 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 // get makes one budgeted REST call. It returns errSkipped when the budget is
 // spent or GitHub is rate limiting.
 func (f *Fetcher) get(ctx context.Context, cy *cycle, e gh.Endpoint) (gh.Response, error) {
+	f.mu.Lock()
 	if cy.rateLimited || cy.left <= 0 {
+		f.mu.Unlock()
 		return gh.Response{}, errSkipped
 	}
 	cy.left--
+	f.mu.Unlock()
 	resp, err := f.gh.Get(ctx, e)
 	if err != nil {
 		return resp, err
@@ -171,6 +260,8 @@ func (f *Fetcher) get(ctx context.Context, cy *cycle, e gh.Endpoint) (gh.Respons
 // back-off when GitHub refused the call or the quota fell below 10 %. It
 // reports whether the call itself was refused.
 func (f *Fetcher) observe(cy *cycle, resp gh.Response) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if rem, lim, reset, ok := resp.RateLimit(); ok {
 		low := lim > 0 && rem*10 < lim
 		if resp.Header["x-ratelimit-resource"] == "graphql" {
@@ -231,12 +322,14 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 	prev := f.prevOwner(login)
 	var data ownerRepos
 	err := errSkipped
-	if !cy.rateLimited {
+	if !f.limited(cy) {
 		data, err = fetchOwner(ctx, f.gh, login, f.cfg.RepoLimit, f.cfg.ApprovalRule.Enabled,
-			func(r gh.Response) (bool, bool) { refused := f.observe(cy, r); return refused, cy.rateLimited })
+			func(r gh.Response) (bool, bool) { refused := f.observe(cy, r); return refused, f.limited(cy) })
 		var rl errRateLimited
 		if errors.As(err, &rl) {
+			f.mu.Lock()
 			cy.rateLimited = true
+			f.mu.Unlock()
 		}
 	}
 	if err != nil {
@@ -333,7 +426,9 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 	// A run of the deploy workflow on any branch proves the repository has it.
 	for _, run := range page.WorkflowRuns {
 		if f.cfg.DeployWorkflow != "" && isWorkflow(run, f.cfg.DeployWorkflow) {
+			f.mu.Lock()
 			delete(f.notConfigured, r.FullName)
+			f.mu.Unlock()
 			break
 		}
 	}
@@ -352,7 +447,10 @@ func (f *Fetcher) deploy(ctx context.Context, cy *cycle, r *model.Repo, owner, n
 	if run, ok := latestDeploy(page, file, branch); ok {
 		return deployFromRun(branch, run, now)
 	}
-	if at, ok := f.notConfigured[r.FullName]; ok && now.Sub(at) < notConfiguredTTL {
+	f.mu.Lock()
+	at, ok := f.notConfigured[r.FullName]
+	f.mu.Unlock()
+	if ok && now.Sub(at) < notConfiguredTTL {
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: at}}
 	}
 	old := model.Deploy{Branch: branch, State: approval.DeployUnknown}
@@ -369,7 +467,9 @@ func (f *Fetcher) deploy(ctx context.Context, cy *cycle, r *model.Repo, owner, n
 	switch {
 	case err != nil:
 	case resp.Status == 404:
+		f.mu.Lock()
 		f.notConfigured[r.FullName] = now
+		f.mu.Unlock()
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: now}}
 	case resp.Status != 200:
 		err = fmt.Errorf("deploy runs: HTTP %d", resp.Status)
@@ -513,4 +613,30 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// limited reports whether the cycle stopped calling GitHub.
+func (f *Fetcher) limited(cy *cycle) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return cy.rateLimited
+}
+
+func (f *Fetcher) rateSnapshot() model.RateLimit {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.rate
+}
+
+// copyRepos deep-copies the slices the refresh keeps changing.
+func copyRepos(repos []*model.Repo) []model.Repo {
+	out := make([]model.Repo, 0, len(repos))
+	for _, r := range repos {
+		c := *r
+		c.PullRequests = append([]model.PullRequest(nil), r.PullRequests...)
+		c.Runs = append([]model.Run(nil), r.Runs...)
+		c.Deploys = append([]model.Deploy(nil), r.Deploys...)
+		out = append(out, c)
+	}
+	return out
 }

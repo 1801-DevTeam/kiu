@@ -2,10 +2,12 @@ package github
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +22,11 @@ import (
 type fakeGH struct {
 	t      *testing.T
 	routes map[string]string // key -> testdata file
-	calls  []string
+	delay  time.Duration     // makes concurrent calls overlap
+
+	mu                sync.Mutex
+	calls             []string
+	inFlight, maxSeen int
 }
 
 func (f *fakeGH) LookPath(string) (string, error) { return "/usr/bin/gh", nil }
@@ -33,17 +39,24 @@ func (f *fakeGH) Run(_ context.Context, _ string, args, _ []string) ([]byte, []b
 	if args[1] == "graphql" {
 		key = "graphql"
 	}
+	f.mu.Lock()
 	f.calls = append(f.calls, key)
+	f.inFlight++
+	f.maxSeen = max(f.maxSeen, f.inFlight)
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.inFlight--; f.mu.Unlock() }()
+	time.Sleep(f.delay)
 	file, ok := f.routes[key]
 	if !ok {
-		f.t.Fatalf("unexpected gh call %q", key)
+		f.t.Errorf("unexpected gh call %q", key) // Errorf: may run off the test goroutine
+		return nil, nil, errors.New("unexpected call")
 	}
 	if !filepath.IsAbs(file) {
 		file = filepath.Join("testdata", file)
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Error(err)
 	}
 	return data, nil, nil
 }
@@ -74,7 +87,60 @@ func newFetcher(t *testing.T, routes map[string]string, mod func(*config.Config)
 	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return NewFetcher(c, cfg, func() time.Time { return now }), fake
+	f := NewFetcher(c, cfg, func() time.Time { return now })
+	f.workers = 1 // fixed call order; TestParallelRefresh covers the default
+	return f, fake
+}
+
+func TestParallelRefresh(t *testing.T) {
+	seq, _ := newFetcher(t, baseRoutes(), nil)
+	want := seq.Refresh(context.Background())
+
+	routes := baseRoutes()
+	routes["orgs/acme2/actions/runners?per_page=100"] = "runners_org.http"
+	f, fake := newFetcher(t, routes, func(c *config.Config) { c.Owners = []string{"acme", "acme2"} })
+	f.workers = gh.MaxParallel
+	fake.delay = 20 * time.Millisecond
+	var stages []Progress
+	f.Progress = func(p Progress) { stages = append(stages, p) }
+	got := f.Refresh(context.Background())
+
+	if fake.maxSeen > gh.MaxParallel || fake.maxSeen < 2 {
+		t.Errorf("gh calls at once = %d, want 2..%d", fake.maxSeen, gh.MaxParallel)
+	}
+	if repo(t, got, "acme/api").PullRequests[0].Ready != repo(t, want, "acme/api").PullRequests[0].Ready ||
+		len(got.Runners) != 2 || len(got.Repos) != len(want.Repos) {
+		t.Errorf("parallel snapshot differs:\n%+v\n%+v", got, want)
+	}
+	var partial *Progress
+	last := stages[len(stages)-1]
+	for i := range stages {
+		if stages[i].Partial != nil {
+			partial = &stages[i]
+		}
+	}
+	if partial == nil || !partial.Partial.Partial || len(partial.Partial.Repos) == 0 {
+		t.Errorf("no partial snapshot in %+v", stages)
+	}
+	if last.Stage != "repositories" || last.Done != last.Total || last.Total == 0 {
+		t.Errorf("last progress = %+v", last)
+	}
+}
+
+func TestBudgetNeverExceededInParallel(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), func(c *config.Config) { c.RequestBudget = 3 })
+	f.workers = gh.MaxParallel
+	fake.delay = 5 * time.Millisecond
+	f.Refresh(context.Background())
+	rest := 0
+	for _, c := range fake.calls {
+		if c != "graphql" {
+			rest++
+		}
+	}
+	if rest > 3 {
+		t.Errorf("%d REST calls with a budget of 3: %v", rest, fake.calls)
+	}
 }
 
 func repo(t *testing.T, s model.Snapshot, name string) model.Repo {

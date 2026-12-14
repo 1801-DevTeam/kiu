@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func snapshot() model.Snapshot {
 	return model.Snapshot{
 		GeneratedAt: now,
 		Agents: []model.Agent{{Agent: "claude", Project: "api\x1b]0;x\x07-server", State: "needs_permission",
-			Text: "needs permission: Bash", UpdatedAt: now.Add(-4 * time.Minute)}},
+			Text: "needs permission: Bash", Tool: "Bash", UpdatedAt: now.Add(-4 * time.Minute)}},
 		RateLimit: model.RateLimit{Remaining: 4000, Limit: 5000},
 		Owners:    []model.Owner{{Login: "acme", IsOrg: true, Status: model.Status{LastGood: now}, Notice: "showing 30 of 57 repositories"}},
 		Repos: []model.Repo{{
@@ -63,29 +64,121 @@ func snapshot() model.Snapshot {
 
 func TestText(t *testing.T) {
 	var b bytes.Buffer
-	if err := Text(&b, snapshot()); err != nil {
+	s := snapshot()
+	s.Owners = append(s.Owners, model.Owner{Login: "other", Status: model.Status{LastGood: now}}) // two owners: full names
+	if err := Text(&b, s, 0); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()
 	for _, want := range []string{
-		"kiu — 1 agents waiting · 1 ready · 1 blocked · 1 running · quota 4000/5000",
+		"kiu — 1 agents waiting · 1 ready to merge · 1 blocked · 1 running · quota 4000/5000",
+		"AGENTS\n  needs permission  claude  api-server  Bash  4m\n",
+		"READY TO MERGE\n  ready  acme/api#104  Add login  1h\n",
+		"blocked  acme/api#105  Refactor  approval outdated  3h",
+		"PULL REQUESTS\n  acme: showing 30 of 57 repositories\n",
 		"acme: showing 30 of 57 repositories",
-		"claude  api-server  needs permission: Bash  4m",
-		"acme/api#104  ready",
-		"Add login",
-		"acme/api#105  blocked  checks pending · approval stale",
-		"acme/api: error: workflow runs: HTTP 500 (data from 10m ago)",
-		"acme/api  CI  in_progress  main  52m",
-		"acme: r1 idle · r2 busy · r3 offline",
-		"other: no access",
-		"acme/api main green 2h ago",
+		"stale    acme/api  error: workflow runs: HTTP 500 (data from 10m ago)",
+		"running  acme/api  CI · main ",
+		"idle       acme   r1",
+		"busy       acme   r2",
+		"offline    acme   r3",
+		"no access  other",
+		"deployed  acme/api  main  2h",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
+	for _, bad := range []string{"approval stale", "mergeable", "not_configured", "checks pending"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains internal term %q", bad)
+		}
+	}
 	if strings.ContainsRune(out, 0x1b) {
 		t.Error("escape character reached the output")
+	}
+}
+
+func TestReasonPriority(t *testing.T) {
+	// Each cause alone, then paired with every less important one: the first wins.
+	for i, c := range causes {
+		if r, st, _ := Reason([]string{concrete(c.cause)}); r != c.reason || st != c.status {
+			t.Errorf("%s alone -> %s/%s", c.cause, r, st)
+		}
+		for _, later := range causes[i+1:] {
+			if r, _, _ := Reason([]string{concrete(later.cause), concrete(c.cause)}); r != c.reason {
+				t.Errorf("%s + %s -> %s, want %s", c.cause, later.cause, r, c.reason)
+			}
+		}
+	}
+	if r, st, _ := Reason([]string{"something new\x1b[31m"}); r != "something new" || st != "blocked" {
+		t.Errorf("unknown cause -> %q %s", r, st)
+	}
+	if r, _, _ := Reason([]string{"mergeable UNKNOWN"}); r != "merge state unknown" {
+		t.Errorf("UNKNOWN -> %s", r)
+	}
+}
+
+func concrete(cause string) string { return strings.Replace(cause, "*", "UNKNOWN", 1) }
+
+func TestDependabotGroupedLast(t *testing.T) {
+	s := snapshot()
+	r := &s.Repos[0]
+	for i := range 12 {
+		r.PullRequests = append(r.PullRequests, model.PullRequest{Repo: "acme/api", Number: 200 + i, Author: "dependabot",
+			Title: "Bump x", Ready: i < 3, NotReadyBecause: []string{"checks pending"}})
+	}
+	rows := Rows(s, now)
+	var prs []Row
+	for _, x := range rows {
+		if x.Section == SecPRs {
+			prs = append(prs, x)
+		}
+	}
+	last := prs[len(prs)-1]
+	if last.Title != "12 Dependabot updates" || last.Reason != "3 ready" || last.Ref != "api" {
+		t.Errorf("last PR row = %+v", last)
+	}
+	for _, x := range rows {
+		if strings.Contains(x.Title, "Bump x") {
+			t.Errorf("Dependabot PR listed: %+v", x)
+		}
+	}
+	if sum := Summarise(s); sum.Ready != 1 || sum.Blocked != 1 {
+		t.Errorf("Dependabot counted in summary: %+v", sum)
+	}
+}
+
+func TestEmptyHints(t *testing.T) {
+	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
+	var agents, deploys bool
+	for _, r := range rows {
+		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "hooks"))
+		deploys = deploys || (r.Section == SecDeploys && strings.Contains(r.Title, "deploy_workflow"))
+	}
+	if !agents || !deploys {
+		t.Errorf("missing empty-state hints: %+v", rows)
+	}
+}
+
+func TestFormatWidth(t *testing.T) {
+	rows := []Row{
+		{Status: "ready", Ref: "acme/api#1", Title: "A very long title that will not fit in the space left", Age: "1h"},
+		{Status: "blocked", Ref: "acme/api#22", Title: "日本語のタイトルはとても長いです", Reason: "CI running", Age: "3d"},
+	}
+	for _, w := range []int{30, 45, 60} {
+		for _, line := range Format(rows, w) {
+			if got := ansi.StringWidth(line); got != w {
+				t.Errorf("width %d: line %q is %d cells", w, line, got)
+			}
+		}
+	}
+	lines := Format(rows, 60)
+	if !strings.Contains(lines[0], "…") || !strings.HasPrefix(lines[1], "blocked  acme/api#22") {
+		t.Errorf("columns: %q", lines)
+	}
+	if !strings.HasSuffix(lines[0], " 1h") || !strings.HasSuffix(lines[1], " 3d") { // same width, so aligned
+		t.Errorf("ages not aligned: %q", lines)
 	}
 }
 
@@ -108,5 +201,15 @@ func TestAge(t *testing.T) {
 		if got := age(now.Add(-d), now); got != want {
 			t.Errorf("%s = %s, want %s", d, got, want)
 		}
+	}
+}
+
+func TestSingleOwnerShortNames(t *testing.T) {
+	var b bytes.Buffer
+	if err := Text(&b, snapshot(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.String(); !strings.Contains(out, "ready  api#104") || strings.Contains(out, "acme/api") {
+		t.Errorf("single owner must drop the owner prefix:\n%s", out)
 	}
 }

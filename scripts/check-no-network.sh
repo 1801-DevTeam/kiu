@@ -4,7 +4,11 @@
 # is reached only through the user's `gh` command.
 set -eu
 
-forbidden='^(net|net/http|net/http/.*|net/rpc|net/rpc/.*|net/smtp|net/mail|net/textproto|net/netip|crypto/tls|crypto/tls/.*|golang\.org/x/net(/.*)?|vendor/golang\.org/x/net(/.*)?)$'
+# net/url and net/netip are not listed: they only parse URLs and IP addresses
+# and open nothing. The terminal libraries reach them through URL parsing
+# (as does the standard text/template). Everything that can open a connection
+# (net itself, http, rpc, smtp, tls, x/net) stays forbidden.
+forbidden='^(net|net/http|net/http/.*|net/rpc|net/rpc/.*|net/smtp|net/mail|net/textproto|crypto/tls|crypto/tls/.*|golang\.org/x/net(/.*)?|vendor/golang\.org/x/net(/.*)?)$'
 
 found=0
 for pkg in $(go list ./...); do

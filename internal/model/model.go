@@ -25,10 +25,12 @@ type Snapshot struct {
 	Agents      []Agent   `json:"agents"`
 	AgentsError string    `json:"agents_error,omitempty"`
 	GitHubError string    `json:"github_error,omitempty"` // gh missing or logged out
-	RateLimit   RateLimit `json:"rate_limit"`
-	Owners      []Owner   `json:"owners"`
-	Repos       []Repo    `json:"repos"`
-	Runners     []Runners `json:"runners"`
+	// Partial marks a snapshot shown while Actions and deploys are still read.
+	Partial   bool      `json:"-"`
+	RateLimit RateLimit `json:"rate_limit"`
+	Owners    []Owner   `json:"owners"`
+	Repos     []Repo    `json:"repos"`
+	Runners   []Runners `json:"runners"`
 }
 
 // Agent is an AI agent session, as recorded by `kiu hook`.
@@ -37,6 +39,7 @@ type Agent struct {
 	Project   string    `json:"project"` // base name of the session's directory
 	State     string    `json:"state"`
 	Text      string    `json:"text"` // synthesised by kiu, never agent text
+	Tool      string    `json:"tool,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Stale     bool      `json:"stale"`
 }

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/1801-DevTeam/kiucli/internal/agents"
@@ -18,6 +20,11 @@ import (
 	"github.com/1801-DevTeam/kiucli/internal/github"
 	"github.com/1801-DevTeam/kiucli/internal/model"
 	"github.com/1801-DevTeam/kiucli/internal/output"
+	"github.com/1801-DevTeam/kiucli/internal/screen"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	xterm "github.com/charmbracelet/x/term"
+	"github.com/muesli/termenv"
 )
 
 // callTimeout bounds every gh call.
@@ -62,39 +69,113 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 		return 1
 	}
 
+	ctx := context.Background()
+	client := gh.New(exec, callTimeout)
 	if !*once && !*asJSON {
-		fmt.Fprintln(stderr, "kiu: the live screen is not available yet; use --once or --json")
-		return 2
+		if !isTerminal(stdin) || !isTerminal(stdout) {
+			fmt.Fprintln(stderr, "kiu: the live screen needs a terminal; use --once or --json")
+			return 2
+		}
+		return live(ctx, cfg, client, stderr)
 	}
 
-	ctx := context.Background()
 	code := 0
-	client := gh.New(exec, callTimeout)
 	var snap model.Snapshot
 	if err := client.Check(ctx); err != nil {
 		// Agents do not need gh: show them with the GitHub error.
-		snap = model.Snapshot{GeneratedAt: time.Now(), GitHubError: err.Error(),
-			Owners: []model.Owner{}, Repos: []model.Repo{}, Runners: []model.Runners{}}
+		snap = noGitHub(err)
 		fmt.Fprintln(stderr, "kiu:", err)
 		code = 4
 		if errors.Is(err, gh.ErrMissing) {
 			code = 3
 		}
 	} else {
-		snap = github.NewFetcher(client, cfg, nil).Refresh(ctx)
+		f := github.NewFetcher(client, cfg, nil)
+		if isTerminal(stderr) {
+			// One updating progress line; stdout stays clean for scripts.
+			f.Progress = func(p github.Progress) { fmt.Fprintf(stderr, "\r\x1b[K%s", progressText(p)) }
+		}
+		snap = f.Refresh(ctx)
+		if f.Progress != nil {
+			fmt.Fprint(stderr, "\r\x1b[K")
+		}
 	}
 	snap.Agents, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
 
 	if *asJSON {
 		err = output.JSON(stdout, snap)
 	} else {
-		err = output.Text(stdout, snap)
+		width := 0
+		if f, ok := stdout.(*os.File); ok && isTerminal(stdout) {
+			width, _, _ = xterm.GetSize(f.Fd())
+		}
+		err = output.Text(stdout, snap, width)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "kiu:", err)
 		return 1
 	}
 	return code
+}
+
+func progressText(p github.Progress) string {
+	if p.Stage == "owners" {
+		return fmt.Sprintf("reading pull requests… %d/%d owners", p.Done, p.Total)
+	}
+	return fmt.Sprintf("reading Actions… %d/%d repositories", p.Done, p.Total)
+}
+
+func noGitHub(err error) model.Snapshot {
+	return model.Snapshot{GeneratedAt: time.Now(), GitHubError: err.Error(),
+		Owners: []model.Owner{}, Repos: []model.Repo{}, Runners: []model.Runners{}}
+}
+
+func isTerminal(v any) bool {
+	f, ok := v.(*os.File)
+	return ok && xterm.IsTerminal(f.Fd())
+}
+
+// live runs the full-screen view until the user quits.
+func live(ctx context.Context, cfg config.Config, client *gh.Client, stderr io.Writer) int {
+	if os.Getenv("NO_COLOR") != "" {
+		lipgloss.SetColorProfile(termenv.Ascii)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	fetcher := github.NewFetcher(client, cfg, nil)
+	checked := false
+	var p *tea.Program
+	m := screen.New(ctx, screen.Deps{
+		// Runs in the background, one refresh at a time.
+		Refresh: func(ctx context.Context, progress func(github.Progress)) model.Snapshot {
+			if !checked {
+				if err := client.Check(ctx); err != nil {
+					return noGitHub(err) // retried at the next refresh
+				}
+				checked = true
+			}
+			fetcher.Progress = progress
+			return fetcher.Refresh(ctx)
+		},
+		Interval: fetcher.Interval,
+		Agents:   func(now time.Time) ([]model.Agent, string) { return readAgents(now, cfg.StaleAfter) },
+		Now:      time.Now,
+		Send:     func(msg tea.Msg) { p.Send(msg) },
+	})
+	p = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP) // Bubble Tea handles SIGINT and SIGTERM
+	defer signal.Stop(hup)
+	go func() {
+		if _, ok := <-hup; ok {
+			p.Quit()
+		}
+	}()
+	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(stderr, "kiu:", err)
+		return 1
+	}
+	return 0
 }
 
 // readAgents lists the recorded agent sessions. A missing directory means none.
@@ -122,7 +203,7 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, string)
 			project = filepath.Base(s.CWD)
 		}
 		out = append(out, model.Agent{Agent: s.Agent, Project: project, State: string(s.State),
-			Text: agents.Text(s.State, s.Tool), UpdatedAt: s.UpdatedAt, Stale: s.Stale})
+			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale})
 	}
 	return out, ""
 }

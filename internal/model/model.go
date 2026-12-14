@@ -1,0 +1,115 @@
+// Package model holds the snapshot kiu shows: what is waiting and its state.
+package model
+
+import (
+	"time"
+
+	"github.com/1801-DevTeam/kiucli/internal/approval"
+)
+
+// Status tells whether a piece of data comes from the latest refresh. When the
+// latest attempt failed or was skipped, the previous data is kept and LastGood
+// says how old it is; data that was never fetched has a zero LastGood.
+type Status struct {
+	Error        string    `json:"error,omitempty"`
+	NotRefreshed bool      `json:"not_refreshed,omitempty"` // skipped by the request budget or back-off
+	LastGood     time.Time `json:"last_good,omitzero"`
+}
+
+// Fresh reports whether the latest refresh succeeded.
+func (s Status) Fresh() bool { return s.Error == "" && !s.NotRefreshed }
+
+// Snapshot is one refresh of everything kiu shows.
+type Snapshot struct {
+	GeneratedAt time.Time `json:"generated_at"`
+	RateLimit   RateLimit `json:"rate_limit"`
+	Owners      []Owner   `json:"owners"`
+	Repos       []Repo    `json:"repos"`
+	Runners     []Runners `json:"runners"`
+}
+
+// RateLimit is the REST quota seen in the latest responses, and the back-off.
+type RateLimit struct {
+	Remaining int       `json:"remaining"`
+	Limit     int       `json:"limit"`
+	Reset     time.Time `json:"reset,omitzero"`
+	// GraphQL has its own quota.
+	GraphQLRemaining int           `json:"graphql_remaining"`
+	GraphQLLimit     int           `json:"graphql_limit"`
+	BackoffUntil     time.Time     `json:"backoff_until,omitzero"`
+	Interval         time.Duration `json:"interval_ns"`
+}
+
+// Owner is a user or organisation whose repositories are watched.
+type Owner struct {
+	Login  string `json:"login"`
+	IsOrg  bool   `json:"is_org"`
+	Status Status `json:"status"`
+	Notice string `json:"notice,omitempty"` // e.g. "showing 30 of 57 repositories"
+}
+
+// Repo is one watched repository.
+type Repo struct {
+	FullName        string        `json:"full_name"`
+	DefaultBranch   string        `json:"default_branch"`
+	PushedAt        time.Time     `json:"pushed_at,omitzero"`
+	PRStatus        Status        `json:"pr_status"`
+	PRNotice        string        `json:"pr_notice,omitempty"` // "showing 20 of 57"
+	PullRequests    []PullRequest `json:"pull_requests"`
+	Actions         Status        `json:"actions"`
+	Runs            []Run         `json:"runs"`
+	MayBeIncomplete bool          `json:"may_be_incomplete,omitempty"`
+	Deploys         []Deploy      `json:"deploys"`
+}
+
+// PullRequest is an open pull request and its evaluated state.
+type PullRequest struct {
+	Repo            string          `json:"repo"`
+	Number          int             `json:"number"`
+	Title           string          `json:"title"`
+	URL             string          `json:"url"`
+	Author          string          `json:"author"`
+	Draft           bool            `json:"draft"`
+	HeadSHA         string          `json:"head_sha"`
+	BaseBranch      string          `json:"base_branch"`
+	Mergeable       string          `json:"mergeable"`
+	Checks          approval.Checks `json:"checks"`
+	Approval        approval.State  `json:"approval"`
+	Ready           bool            `json:"ready"`
+	NotReadyBecause []string        `json:"not_ready_because,omitempty"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// Run is a queued or running workflow run.
+type Run struct {
+	Workflow  string    `json:"workflow"`
+	Branch    string    `json:"branch"`
+	Status    string    `json:"status"` // queued, in_progress, waiting, ...
+	StartedAt time.Time `json:"started_at"`
+	URL       string    `json:"url"`
+}
+
+// Deploy is the latest deploy run of one branch.
+type Deploy struct {
+	Branch    string          `json:"branch"`
+	State     approval.Deploy `json:"state"`
+	Status    Status          `json:"status"`
+	UpdatedAt time.Time       `json:"updated_at,omitzero"`
+	URL       string          `json:"url,omitempty"`
+}
+
+// Runners are the self-hosted runners of an organisation or repository.
+type Runners struct {
+	Scope    string   `json:"scope"` // "org/name" or "owner/repo"
+	Status   Status   `json:"status"`
+	NoAccess bool     `json:"no_access,omitempty"`
+	Notice   string   `json:"notice,omitempty"` // "showing 100 of 130"
+	Runners  []Runner `json:"runners"`
+}
+
+// Runner is one self-hosted runner.
+type Runner struct {
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	Busy   bool   `json:"busy"`
+}

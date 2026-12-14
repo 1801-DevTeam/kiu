@@ -1,0 +1,5 @@
+HTTP/2.0 200 OK
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 4980
+
+{"total_count":1,"workflow_runs":[{"name":"Deploy","path":".github/workflows/deploy.yml","head_branch":"staging","status":"completed","conclusion":"failure","created_at":"2026-01-10T11:00:00Z","updated_at":"2026-01-10T11:05:00Z","html_url":"https://github.com/acme/web/actions/runs/7"}]}

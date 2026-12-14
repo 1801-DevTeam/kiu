@@ -1,0 +1,6 @@
+HTTP/2.0 403 Forbidden
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 0
+X-Ratelimit-Reset: 1768046400
+
+{"message":"API rate limit exceeded for user ID 1."}

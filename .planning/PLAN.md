@@ -99,7 +99,7 @@ AGENTS        needs permission  api-server   "Allow Bash: npm test?"          4m
 PULL REQUESTS org/repo#104  ready     checks ✓  approved head  mergeable        1h
               org/repo#105  blocked   checks …  approval stale (old SHA)        3h
 ACTIONS       org/repo  CI  running 52m  runner-2      org/repo  Deploy queued 8m
-RUNNERS       runner-1 idle · runner-2 busy · runner-3 busy · runner-zupi offline
+RUNNERS       runner-1 idle · runner-2 busy · runner-3 busy · runner-4 offline
 DEPLOYS       org/repo main ✓ 2h ago   org/other main ✗ failed 1d ago
 ```
 
@@ -157,4 +157,4 @@ Windows support, web UI.
 
 ## Review log
 - Codex, 3 rounds (14/12/2026): round 1 nine findings, round 2 four, round 3 one
-  (run page truncation), accepted and fixed after the third round. MEDIATO: si
+  (run page truncation), accepted and fixed after the third round (mediated).

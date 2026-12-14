@@ -99,7 +99,7 @@ AGENTS        needs permission  api-server   "Allow Bash: npm test?"          4m
 PULL REQUESTS org/repo#104  ready     checks ✓  approved head  mergeable        1h
               org/repo#105  blocked   checks …  approval stale (old SHA)        3h
 ACTIONS       org/repo  CI  running 52m  runner-2      org/repo  Deploy queued 8m
-RUNNERS       runner-1 idle · runner-2 busy · runner-3 busy · runner-zupi offline
+RUNNERS       runner-1 idle · runner-2 busy · runner-3 busy · runner-4 offline
 DEPLOYS       org/repo main ✓ 2h ago   org/other main ✗ failed 1d ago
 ```
 

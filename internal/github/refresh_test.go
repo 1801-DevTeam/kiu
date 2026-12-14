@@ -1,0 +1,320 @@
+package github
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/1801-DevTeam/kiucli/internal/approval"
+	"github.com/1801-DevTeam/kiucli/internal/config"
+	"github.com/1801-DevTeam/kiucli/internal/gh"
+	"github.com/1801-DevTeam/kiucli/internal/model"
+)
+
+// fakeGH answers gh calls from recorded responses in testdata, keyed by the REST
+// path or "graphql". It never starts a process.
+type fakeGH struct {
+	t      *testing.T
+	routes map[string]string // key -> testdata file
+	calls  []string
+}
+
+func (f *fakeGH) LookPath(string) (string, error) { return "/usr/bin/gh", nil }
+
+func (f *fakeGH) Run(_ context.Context, _ string, args, _ []string) ([]byte, []byte, error) {
+	if args[0] == "auth" {
+		return nil, nil, nil
+	}
+	key := args[len(args)-1]
+	if args[1] == "graphql" {
+		key = "graphql"
+	}
+	f.calls = append(f.calls, key)
+	file, ok := f.routes[key]
+	if !ok {
+		f.t.Fatalf("unexpected gh call %q", key)
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join("testdata", file)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return data, nil, nil
+}
+
+var now = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+
+func baseRoutes() map[string]string {
+	return map[string]string{
+		"graphql": "graphql_owner.http",
+		"repos/acme/api/actions/runs?per_page=30":                                    "runs_api.http",
+		"repos/acme/web/actions/runs?per_page=30":                                    "runs_web.http",
+		"repos/acme/api/actions/workflows/deploy.yml/runs?branch=release&per_page=1": "deploy_release.http",
+		"repos/acme/web/actions/workflows/deploy.yml/runs?branch=main&per_page=1":    "not_found.http",
+		"orgs/acme/actions/runners?per_page=100":                                     "runners_org.http",
+	}
+}
+
+func newFetcher(t *testing.T, routes map[string]string, mod func(*config.Config)) (*Fetcher, *fakeGH) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Owners = []string{"acme"}
+	cfg.DeployWorkflow = "deploy.yml"
+	if mod != nil {
+		mod(&cfg)
+	}
+	fake := &fakeGH{t: t, routes: routes}
+	c := gh.New(fake, time.Second)
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return NewFetcher(c, cfg, func() time.Time { return now }), fake
+}
+
+func repo(t *testing.T, s model.Snapshot, name string) model.Repo {
+	t.Helper()
+	for _, r := range s.Repos {
+		if r.FullName == name {
+			return r
+		}
+	}
+	t.Fatalf("repo %s not in snapshot", name)
+	return model.Repo{}
+}
+
+func TestRefreshFullCycle(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), nil)
+	s := f.Refresh(context.Background())
+
+	if len(s.Repos) != 2 {
+		t.Fatalf("archived repo must be skipped, got %d repos", len(s.Repos))
+	}
+	api := repo(t, s, "acme/api")
+	if api.PRNotice != "showing 2 of 25" {
+		t.Errorf("PR notice = %q", api.PRNotice)
+	}
+	p104, p105 := api.PullRequests[0], api.PullRequests[1]
+	if !p104.Ready || p104.Approval != approval.Approved {
+		t.Errorf("#104 should be ready: %+v", p104)
+	}
+	if p105.Ready || p105.Approval != approval.Stale {
+		t.Errorf("#105 should be blocked with stale approval: %+v", p105)
+	}
+	if len(api.Runs) != 1 || api.Runs[0].Status != "in_progress" {
+		t.Errorf("runs = %+v", api.Runs)
+	}
+	want := map[string]approval.Deploy{"main": approval.DeployGreen, "release": approval.DeployFailed}
+	for _, d := range api.Deploys {
+		if want[d.Branch] != d.State {
+			t.Errorf("deploy %s = %s, want %s", d.Branch, d.State, want[d.Branch])
+		}
+	}
+	web := repo(t, s, "acme/web")
+	if len(web.Deploys) != 1 || web.Deploys[0].State != approval.DeployNotConfigured {
+		t.Errorf("web deploy = %+v", web.Deploys)
+	}
+	if len(s.Runners) != 1 || s.Runners[0].Notice != "showing 3 of 120" || len(s.Runners[0].Runners) != 3 {
+		t.Errorf("runners = %+v", s.Runners)
+	}
+	if s.RateLimit.Remaining == 0 || s.RateLimit.Limit != 5000 {
+		t.Errorf("rate limit = %+v", s.RateLimit)
+	}
+	// Priority: the repo with open PRs first, runners right after it.
+	wantOrder := []string{"graphql", "repos/acme/api/actions/runs?per_page=30",
+		"repos/acme/api/actions/workflows/deploy.yml/runs?branch=release&per_page=1",
+		"orgs/acme/actions/runners?per_page=100", "repos/acme/web/actions/runs?per_page=30",
+		"repos/acme/web/actions/workflows/deploy.yml/runs?branch=main&per_page=1"}
+	if strings.Join(fake.calls, "\n") != strings.Join(wantOrder, "\n") {
+		t.Errorf("calls:\n%s", strings.Join(fake.calls, "\n"))
+	}
+
+	// The repository without the deploy workflow is remembered: no second 404 call.
+	fake.calls = nil
+	f.Refresh(context.Background())
+	for _, c := range fake.calls {
+		if strings.Contains(c, "acme/web/actions/workflows") {
+			t.Errorf("not-configured deploy checked again: %s", c)
+		}
+	}
+}
+
+func TestRunnersNoAccess(t *testing.T) {
+	r := baseRoutes()
+	r["orgs/acme/actions/runners?per_page=100"] = "forbidden.http"
+	f, _ := newFetcher(t, r, nil)
+	s := f.Refresh(context.Background())
+	if !s.Runners[0].NoAccess || len(s.Runners[0].Runners) != 0 {
+		t.Errorf("want no access, got %+v", s.Runners[0])
+	}
+}
+
+func TestBudgetExhausted(t *testing.T) {
+	f, fake := newFetcher(t, baseRoutes(), func(c *config.Config) { c.RequestBudget = 1 })
+	s := f.Refresh(context.Background())
+	api := repo(t, s, "acme/api")
+	if !api.Actions.Fresh() {
+		t.Errorf("first repo should be refreshed")
+	}
+	var release model.Deploy
+	for _, d := range api.Deploys {
+		if d.Branch == "release" {
+			release = d
+		}
+	}
+	if !release.Status.NotRefreshed || release.State != approval.DeployUnknown {
+		t.Errorf("release deploy should be unknown and not refreshed: %+v", release)
+	}
+	if api.PullRequests[1].Ready {
+		t.Error("PR whose base deploy was skipped must not be ready")
+	}
+	if web := repo(t, s, "acme/web"); !web.Actions.NotRefreshed {
+		t.Errorf("web should be not refreshed: %+v", web.Actions)
+	}
+	if !s.Runners[0].Status.NotRefreshed {
+		t.Error("runners should be not refreshed")
+	}
+	if len(fake.calls) != 2 { // graphql + one REST call
+		t.Errorf("calls = %v", fake.calls)
+	}
+}
+
+func TestRateLimitBackoff(t *testing.T) {
+	for _, file := range []string{"rate_limited_403.http", "rate_limited_429.http"} {
+		t.Run(file, func(t *testing.T) {
+			r := baseRoutes()
+			r["repos/acme/api/actions/runs?per_page=30"] = file
+			f, fake := newFetcher(t, r, nil)
+			s := f.Refresh(context.Background())
+			api := repo(t, s, "acme/api")
+			if api.Actions.Error == "" {
+				t.Errorf("want an error on api actions")
+			}
+			if api.PullRequests[0].Ready {
+				t.Error("PR must not be ready when its deploy data failed")
+			}
+			if web := repo(t, s, "acme/web"); !web.Actions.NotRefreshed {
+				t.Error("calls after the rate limit must be skipped")
+			}
+			if f.Interval() != 2*time.Minute || !s.RateLimit.BackoffUntil.Equal(now.Add(2*time.Minute)) {
+				t.Errorf("interval %s, backoff until %s", f.Interval(), s.RateLimit.BackoffUntil)
+			}
+			// While backing off, no call is made at all.
+			fake.calls = nil
+			f.Refresh(context.Background())
+			if len(fake.calls) != 0 {
+				t.Errorf("calls during back-off: %v", fake.calls)
+			}
+		})
+	}
+}
+
+func TestBackoffDoublesUpToCap(t *testing.T) {
+	r := baseRoutes()
+	r["repos/acme/api/actions/runs?per_page=30"] = "rate_limited_429.http"
+	cur := now
+	f, _ := newFetcher(t, r, nil)
+	f.now = func() time.Time { return cur }
+	var got []time.Duration
+	for range 6 {
+		f.Refresh(context.Background())
+		got = append(got, f.Interval())
+		cur = f.backoffUntil // wait until the back-off ends
+	}
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute, 15 * time.Minute}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("intervals = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestLowQuotaBacksOff(t *testing.T) {
+	r := baseRoutes()
+	dir := t.TempDir()
+	data, _ := os.ReadFile(filepath.Join("testdata", "runs_api.http"))
+	low := strings.Replace(string(data), "X-Ratelimit-Remaining: 4989", "X-Ratelimit-Remaining: 400", 1)
+	if err := os.WriteFile(filepath.Join(dir, "low.http"), []byte(low), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r["repos/acme/api/actions/runs?per_page=30"] = filepath.Join(dir, "low.http")
+	f, _ := newFetcher(t, r, nil)
+	s := f.Refresh(context.Background())
+	if !repo(t, s, "acme/api").Actions.Fresh() {
+		t.Error("the response under 10 % quota is still used")
+	}
+	if s.RateLimit.BackoffUntil.IsZero() {
+		t.Error("quota under 10 % must start the back-off")
+	}
+}
+
+func TestFailedRefreshKeepsLastGoodData(t *testing.T) {
+	r := baseRoutes()
+	f, fake := newFetcher(t, r, nil)
+	first := f.Refresh(context.Background())
+	later := now.Add(5 * time.Minute)
+	f.now = func() time.Time { return later }
+	fake.routes["graphql"] = "forbidden.http"
+	s := f.Refresh(context.Background())
+	api := repo(t, s, "acme/api")
+	if api.PRStatus.Error == "" || !api.PRStatus.LastGood.Equal(now) {
+		t.Errorf("PR status = %+v", api.PRStatus)
+	}
+	if len(api.PullRequests) != len(repo(t, first, "acme/api").PullRequests) {
+		t.Error("previous PRs must still be shown")
+	}
+	for _, p := range api.PullRequests {
+		if p.Ready {
+			t.Errorf("#%d must not be ready on stale data", p.Number)
+		}
+	}
+	if s.Owners[0].Status.Error == "" {
+		t.Error("owner should carry the error")
+	}
+}
+
+func TestMayBeIncomplete(t *testing.T) {
+	var runs []runJSON
+	for range runsPerPage {
+		runs = append(runs, runJSON{Status: "queued"})
+	}
+	_, inc := activeRuns(runsJSON{TotalCount: 45, WorkflowRuns: runs})
+	if !inc {
+		t.Error("full page ending with a queued run may be incomplete")
+	}
+	runs[len(runs)-1].Status = "completed"
+	if _, inc := activeRuns(runsJSON{TotalCount: 45, WorkflowRuns: runs}); inc {
+		t.Error("page ending with a finished run is complete")
+	}
+}
+
+func TestDeployState(t *testing.T) {
+	cases := map[[2]string]approval.Deploy{
+		{"in_progress", ""}:        approval.DeployRunning,
+		{"queued", ""}:             approval.DeployRunning,
+		{"completed", "success"}:   approval.DeployGreen,
+		{"completed", "failure"}:   approval.DeployFailed,
+		{"completed", "timed_out"}: approval.DeployFailed,
+		{"completed", "cancelled"}: approval.DeployCancelled,
+		{"completed", "skipped"}:   approval.DeployUnknown,
+		{"weird", ""}:              approval.DeployUnknown,
+	}
+	for in, want := range cases {
+		if got := deployState(runJSON{Status: in[0], Conclusion: in[1]}); got != want {
+			t.Errorf("%v = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestWorkflowPathMatch(t *testing.T) {
+	if !isWorkflow(runJSON{Path: ".github/workflows/deploy.yml@refs/heads/main"}, "deploy.yml") {
+		t.Error("path with @ref should match")
+	}
+	if isWorkflow(runJSON{Path: ".github/workflows/predeploy.yml"}, "deploy.yml") {
+		t.Error("suffix match must not count")
+	}
+}

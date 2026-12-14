@@ -90,3 +90,7 @@ Checked against the sources before implementation:
 
 Live full-screen renderer and 2-second re-read (phase 3), release (phase 4), desktop
 notifications.
+
+## Result
+
+Verified: yes. Review in three rounds, approved in the third.

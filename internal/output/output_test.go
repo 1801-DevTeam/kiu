@@ -37,8 +37,10 @@ var now = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
 func snapshot() model.Snapshot {
 	return model.Snapshot{
 		GeneratedAt: now,
-		RateLimit:   model.RateLimit{Remaining: 4000, Limit: 5000},
-		Owners:      []model.Owner{{Login: "acme", IsOrg: true, Status: model.Status{LastGood: now}, Notice: "showing 30 of 57 repositories"}},
+		Agents: []model.Agent{{Agent: "claude", Project: "api\x1b]0;x\x07-server", State: "needs_permission",
+			Text: "needs permission: Bash", UpdatedAt: now.Add(-4 * time.Minute)}},
+		RateLimit: model.RateLimit{Remaining: 4000, Limit: 5000},
+		Owners:    []model.Owner{{Login: "acme", IsOrg: true, Status: model.Status{LastGood: now}, Notice: "showing 30 of 57 repositories"}},
 		Repos: []model.Repo{{
 			FullName: "acme/api", DefaultBranch: "main",
 			PRStatus: model.Status{LastGood: now},
@@ -66,8 +68,9 @@ func TestText(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{
-		"kiu — 1 ready · 1 blocked · 1 running · quota 4000/5000",
+		"kiu — 1 agents waiting · 1 ready · 1 blocked · 1 running · quota 4000/5000",
 		"acme: showing 30 of 57 repositories",
+		"claude  api-server  needs permission: Bash  4m",
 		"acme/api#104  ready",
 		"Add login",
 		"acme/api#105  blocked  checks pending · approval stale",

@@ -34,9 +34,10 @@ GitHub Actions runs and self-hosted runners, and the latest deploy of each defau
      requests, timestamp. The displayed text is **synthesised by kiu** from the event type
      and tool name (e.g. "needs permission: Bash"); free text received from the agent
      (`message`, prompt, `last_assistant_message`, `tool_input`) is never persisted.
-   - Codex: `notify` program receives a JSON argument; events
-     `agent-turn-complete` and `approval-requested` (exact payload to be verified
-     against the openai/codex source before phase 2 is implemented).
+   - Codex: the `notify` program receives a JSON argument whose only event is
+     `agent-turn-complete` (verified against openai/codex `codex-rs/hooks`). Permission
+     requests come from Codex hooks, which share Claude Code's stdin shape
+     (`PermissionRequest`, `UserPromptSubmit`, `Stop`, `SessionEnd`).
    - Stale sessions (no event for N hours, configurable) are shown dimmed and pruned.
 2. **Pull requests.** GraphQL via `gh api graphql`, per configured owner (org or user),
    paginated: repositories ordered by `pushedAt` (only the N most recently pushed,

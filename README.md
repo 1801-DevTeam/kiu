@@ -34,6 +34,7 @@ refresh_seconds = 60             # minimum 30
 request_budget = 60              # REST calls per refresh, minimum 3
 active_days = 3                  # repositories pushed within this window get Actions data
 repo_limit = 30                  # most recently pushed repositories per owner
+stale_hours = 12                 # agent sessions idle this long are marked stale
 
 # Optional: let a comment count as approval for the current head commit.
 [approval_comment]
@@ -43,6 +44,44 @@ sha_pattern = "commit: {sha}"
 approve = "APPROVED: yes"
 reject = "APPROVED: no"
 ```
+
+## Agent sessions
+
+`kiu hook` records, in a private local directory, which AI agent sessions are waiting
+on you. Add it as a hook; it always exits 0, prints nothing and never answers a
+permission request, so it cannot change what the agent does.
+
+**Claude Code** — in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Notification":      [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "Stop":              [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "SessionEnd":        [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }]
+  }
+}
+```
+
+**Codex** — in `~/.codex/config.toml`, for finished turns:
+
+```toml
+notify = ["kiu", "hook", "codex"]
+```
+
+and in `~/.codex/hooks.json` (same format as Claude Code's `hooks` object), for
+permission requests and session state: `PermissionRequest`, `UserPromptSubmit`, `Stop`
+and `SessionEnd`, each running `kiu hook codex`.
+
+**What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
+`~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
+id, the working directory, the state (needs permission, waiting for input, working,
+turn finished), the tool name of a permission request, and the time. Prompts, messages,
+tool input and transcripts are never stored; the line kiu shows is built from the state
+and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
+twice that they are deleted.
 
 ## Licence
 

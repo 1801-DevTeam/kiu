@@ -152,3 +152,5 @@ explicit in `go.mod` (direct requirements, no `latest`) and their checksums are 
 
 Mouse, opening pull requests in the browser, actions on GitHub (kiu stays read-only),
 themes, release and packaging (phase 4).
+
+Verified: yes (Codex review, round 3, 2026-12-15)

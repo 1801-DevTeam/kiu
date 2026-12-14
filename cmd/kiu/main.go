@@ -111,6 +111,7 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, string)
 	if err != nil {
 		return out, err.Error()
 	}
+	defer store.Close()
 	list, err := store.List(now, staleAfter)
 	if err != nil {
 		return out, err.Error()
@@ -130,7 +131,7 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, string)
 // so it can never change what the agent does; problems go to stderr.
 func hook(args []string, stdin io.Reader, stderr io.Writer, now time.Time) int {
 	if err := recordHook(args, stdin, now); err != nil {
-		fmt.Fprintln(stderr, "kiu hook:", err)
+		fmt.Fprintln(stderr, "kiu hook:", output.Sanitize(err.Error())) // one line
 	}
 	return 0
 }
@@ -170,5 +171,6 @@ func recordHook(args []string, stdin io.Reader, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	defer store.Close()
 	return store.Apply(ev, now)
 }

@@ -63,6 +63,7 @@ func newStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { s.Close() })
 	return s, dir
 }
 
@@ -235,5 +236,67 @@ func TestDefaultDir(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "rel")
 	if d, _ := DefaultDir(); !strings.HasSuffix(d, ".local/state/kiu/agents") {
 		t.Errorf("relative XDG_STATE_HOME must be ignored, got %s", d)
+	}
+}
+
+func TestParseCodexHooks(t *testing.T) {
+	cases := map[string]State{
+		`{"session_id":"t","hook_event_name":"PermissionRequest","tool_name":"shell","tool_input":{"command":"x"}}`: NeedsPermission,
+		`{"session_id":"t","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"}`:                         Working,
+		`{"session_id":"t","hook_event_name":"Stop"}`:                                                               TurnFinished,
+	}
+	for in, want := range cases {
+		ev, ok := ParseHook("codex", []byte(in))
+		if !ok || ev.Agent != "codex" || ev.State != want {
+			t.Errorf("%s: got %+v ok=%v", in, ev, ok)
+		}
+	}
+	if ev, ok := ParseHook("codex", []byte(`{"session_id":"t","hook_event_name":"SessionEnd"}`)); !ok || !ev.Remove {
+		t.Error("codex SessionEnd")
+	}
+}
+
+func TestFailedWriteLeavesNoTemporaryFile(t *testing.T) {
+	s, dir := newStore(t)
+	ev := Event{Agent: "claude", SessionID: "s1", State: Working}
+	// A non-empty directory where the file should go makes the rename fail.
+	blocker := filepath.Join(dir, name(ev.Agent, ev.SessionID))
+	os.MkdirAll(filepath.Join(blocker, "x"), 0o700)
+	if err := s.Apply(ev, now); err == nil {
+		t.Fatal("write onto a directory should fail")
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			t.Errorf("leftover %s", e.Name())
+		}
+	}
+}
+
+func TestSemanticallyMalformedFilesDropped(t *testing.T) {
+	s, dir := newStore(t)
+	for i, body := range []string{
+		`{"agent":"claude","state":"hacked","updated_at":"2026-01-10T11:00:00Z"}`,
+		`{"agent":"other","state":"working","updated_at":"2026-01-10T11:00:00Z"}`,
+	} {
+		n := name("claude", string(rune('a'+i)))
+		body = strings.Replace(body, "{", `{"id":"`+strings.TrimSuffix(n, fileExt)+`",`, 1)
+		os.WriteFile(filepath.Join(dir, n), []byte(body), 0o600)
+	}
+	if list, _ := s.List(now, time.Hour); len(list) != 0 {
+		t.Errorf("malformed sessions listed: %+v", list)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("malformed files not deleted: %d", len(entries))
+	}
+}
+
+func TestSymlinkedParentRefused(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real-kiu")
+	os.MkdirAll(filepath.Join(real, "agents"), 0o700)
+	os.Symlink(real, filepath.Join(base, "kiu"))
+	if _, err := Open(filepath.Join(base, "kiu", "agents"), true); err == nil {
+		t.Error("symlinked parent accepted")
 	}
 }

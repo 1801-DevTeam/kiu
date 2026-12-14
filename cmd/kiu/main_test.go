@@ -110,12 +110,12 @@ func TestHookIgnoresBadInput(t *testing.T) {
 }
 
 func TestHookReportsUnsafeDirectoryButExitsZero(t *testing.T) {
-	state := t.TempDir()
+	state := filepath.Join(t.TempDir(), "with\nnewline")
 	t.Setenv("XDG_STATE_HOME", state)
 	os.MkdirAll(filepath.Join(state, "kiu", "agents"), 0o777)
 	os.Chmod(filepath.Join(state, "kiu", "agents"), 0o777)
 	msg := hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop"}`)
-	if !strings.Contains(msg, "world-writable") {
+	if !strings.Contains(msg, "world-writable") || strings.Count(msg, "\n") != 1 {
 		t.Errorf("stderr %q", msg)
 	}
 }

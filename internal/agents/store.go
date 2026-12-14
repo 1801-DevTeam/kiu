@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -43,12 +44,17 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".local", "state", "kiu", "agents"), nil
 }
 
-// Store is a checked state directory.
-type Store struct{ dir string }
+// Store is a checked state directory. Every operation goes through an os.Root
+// opened on the checked directory, so replacing the path afterwards (for
+// example with a symlink) cannot redirect reads, writes or deletions.
+type Store struct {
+	dir  string
+	root *os.Root
+}
 
 // Open checks the directory and, when create is true, creates it (mode 0700).
-// It refuses a symlink, a non-directory, a directory owned by someone else and a
-// group- or world-writable directory.
+// It refuses a symlink (for the directory and its parent), a non-directory, a
+// directory owned by someone else and a group- or world-writable directory.
 func Open(dir string, create bool) (*Store, error) {
 	if create {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
@@ -58,23 +64,47 @@ func Open(dir string, create bool) (*Store, error) {
 			return nil, err
 		}
 	}
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return nil, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is a symlink; refusing to use it", p)
+		}
+	}
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case fi.Mode()&os.ModeSymlink != 0:
-		return nil, fmt.Errorf("%s is a symlink; refusing to use it", dir)
-	case !fi.IsDir():
+	if !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", dir)
-	case fi.Mode().Perm()&0o022 != 0:
-		return nil, fmt.Errorf("%s is group- or world-writable; run: chmod 700 %s", dir, dir)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
-		return nil, fmt.Errorf("%s is not owned by the current user", dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
 	}
-	return &Store{dir: dir}, nil
+	rfi, err := root.Stat(".")
+	if err == nil && !os.SameFile(fi, rfi) {
+		err = fmt.Errorf("%s changed while being opened", dir)
+	}
+	if err == nil && rfi.Mode().Perm()&0o022 != 0 {
+		err = fmt.Errorf("%s is group- or world-writable; run: chmod 700 %s", dir, dir)
+	}
+	if err == nil {
+		if st, ok := rfi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+			err = fmt.Errorf("%s is not owned by the current user", dir)
+		}
+	}
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return &Store{dir: dir, root: root}, nil
 }
+
+// Close releases the directory.
+func (s *Store) Close() error { return s.root.Close() }
 
 // name is the file name of a session: a hash, never the raw id.
 func name(agent, sessionID string) string {
@@ -98,38 +128,35 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 
 // write stores data atomically: a private temporary file, then a rename.
 func (s *Store) write(n string, data []byte) error {
-	tmp, err := os.CreateTemp(s.dir, ".tmp-*") // O_EXCL, mode 0600
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := ".tmp-" + hex.EncodeToString(rnd[:])
+	f, err := s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
-	ok := false
-	defer func() {
-		if !ok {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return err
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := tmp.Sync(); err != nil {
-		return err
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	if err := tmp.Close(); err != nil {
-		return err
+	if err == nil {
+		// rename replaces the entry itself; it never writes through a symlink.
+		err = s.root.Rename(tmp, n)
 	}
-	// rename replaces the entry itself; it never writes through a symlink.
-	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, n)); err != nil {
-		return err
+	if err != nil {
+		s.root.Remove(tmp)
 	}
-	ok = true
-	return nil
+	return err
 }
 
 // remove deletes a regular file of the directory; anything else is left alone.
 func (s *Store) remove(n string) error {
-	p := filepath.Join(s.dir, n)
-	fi, err := os.Lstat(p)
+	fi, err := s.root.Lstat(n)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -137,16 +164,21 @@ func (s *Store) remove(n string) error {
 		return err
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file; not removed", p)
+		return fmt.Errorf("%s is not a regular file; not removed", n)
 	}
-	return os.Remove(p)
+	return s.root.Remove(n)
 }
 
 // List returns the sessions, newest first. Sessions idle for longer than
 // staleAfter are marked stale; those idle for more than twice that are deleted,
 // as are malformed regular files.
 func (s *Store) List(now time.Time, staleAfter time.Duration) ([]Session, error) {
-	entries, err := os.ReadDir(s.dir)
+	d, err := s.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := d.ReadDir(-1)
+	d.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +211,7 @@ var errMalformed = errors.New("malformed session file")
 
 // read opens a session file without following symlinks and with a size limit.
 func (s *Store) read(n string) (Session, error) {
-	f, err := os.OpenFile(filepath.Join(s.dir, n), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := s.root.OpenFile(n, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return Session{}, err
 	}
@@ -197,7 +229,8 @@ func (s *Store) read(n string) (Session, error) {
 	}
 	var sess Session
 	if len(data) > maxFileSize || json.Unmarshal(data, &sess) != nil || sess.UpdatedAt.IsZero() ||
-		strings.TrimSuffix(n, fileExt) != sess.ID {
+		strings.TrimSuffix(n, fileExt) != sess.ID || (sess.Agent != "claude" && sess.Agent != "codex") ||
+		!knownState(sess.State) {
 		return Session{}, errMalformed
 	}
 	sess.CWD, sess.Tool = cleanCWD(sess.CWD), cleanTool(sess.Tool)
@@ -217,4 +250,12 @@ func sortSessions(s []Session) {
 		}
 		return a.UpdatedAt.After(b.UpdatedAt)
 	})
+}
+
+func knownState(s State) bool {
+	switch s {
+	case NeedsPermission, WaitingInput, Working, TurnFinished:
+		return true
+	}
+	return false
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.1
+
+- **Built with Go 1.27**: Go 1.25 no longer gets security fixes. On a Mac, kiu now
+  needs macOS 13 or later. To build it from source you need Go 1.27.5 or later.
+
 ## v0.7.0
 
 - **Start screen**: the logo and your main settings while the first data arrives, until you

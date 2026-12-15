@@ -28,7 +28,9 @@ usually `~/.bashrc` on Linux).
 The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
 quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.
 
-Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiu/cmd/kiu@latest`.
+On a Mac you need macOS 13 or later.
+
+Or build from source (Go 1.27.5 or later): `go install github.com/1801-DevTeam/kiu/cmd/kiu@latest`.
 Go puts it in `~/go/bin` (or `$GOBIN`), which must be on your `PATH`.
 
 ## Uninstall

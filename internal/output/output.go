@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/charmbracelet/x/ansi"
 )
 

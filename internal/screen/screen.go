@@ -12,9 +12,9 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/1801-DevTeam/kiucli/internal/github"
-	"github.com/1801-DevTeam/kiucli/internal/model"
-	"github.com/1801-DevTeam/kiucli/internal/output"
+	"github.com/1801-DevTeam/kiu/internal/github"
+	"github.com/1801-DevTeam/kiu/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/output"
 )
 
 const (

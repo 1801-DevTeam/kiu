@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/1801-DevTeam/kiucli/internal/config"
-	"github.com/1801-DevTeam/kiucli/internal/output"
+	"github.com/1801-DevTeam/kiu/internal/config"
+	"github.com/1801-DevTeam/kiu/internal/output"
 )
 
 // options is the screen that edits the config file. Each change is made to the

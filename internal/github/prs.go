@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/approval"
-	"github.com/1801-DevTeam/kiucli/internal/gh"
+	"github.com/1801-DevTeam/kiu/internal/approval"
+	"github.com/1801-DevTeam/kiu/internal/gh"
 )
 
 const (

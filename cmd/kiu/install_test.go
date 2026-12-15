@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/model"
 )
 
 // install runs `kiu hook install` in a throwaway home.

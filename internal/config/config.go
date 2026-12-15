@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/gh"
+	"github.com/1801-DevTeam/kiu/internal/gh"
 )
 
 // MinRefresh is the shortest refresh interval kiu accepts.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/1801-DevTeam/kiucli/internal/output"
+	"github.com/1801-DevTeam/kiu/internal/output"
 )
 
 // State is what a session is doing.

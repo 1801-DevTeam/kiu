@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/approval"
-	"github.com/1801-DevTeam/kiucli/internal/config"
-	"github.com/1801-DevTeam/kiucli/internal/gh"
-	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/approval"
+	"github.com/1801-DevTeam/kiu/internal/config"
+	"github.com/1801-DevTeam/kiu/internal/gh"
+	"github.com/1801-DevTeam/kiu/internal/model"
 )
 
 // fakeGH answers gh calls from recorded responses in testdata, keyed by the REST

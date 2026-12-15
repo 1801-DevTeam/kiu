@@ -4,7 +4,7 @@ package model
 import (
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/approval"
+	"github.com/1801-DevTeam/kiu/internal/approval"
 )
 
 // Status tells whether a piece of data comes from the latest refresh. When the

@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/model"
-	"github.com/1801-DevTeam/kiucli/internal/output"
+	"github.com/1801-DevTeam/kiu/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/output"
 )
 
 var (

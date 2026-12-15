@@ -3,6 +3,7 @@ package github
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ const runsPerPage = 30
 
 type runJSON struct {
 	Name       string    `json:"name"`
+	Title      string    `json:"display_title"`
 	Path       string    `json:"path"`
 	HeadBranch string    `json:"head_branch"`
 	Status     string    `json:"status"`
@@ -22,6 +24,9 @@ type runJSON struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	StartedAt  time.Time `json:"run_started_at"`
 	HTMLURL    string    `json:"html_url"`
+	HeadCommit struct {
+		Message string `json:"message"`
+	} `json:"head_commit"`
 }
 
 type runsJSON struct {
@@ -68,11 +73,11 @@ func isWorkflow(r runJSON, file string) bool {
 	return p == ".github/workflows/"+file
 }
 
-// latestDeploy finds the newest run of the deploy workflow on branch in a page of
+// latestDeploy finds the newest run of the deploy workflow on branch ("*": any) in a page of
 // runs (GitHub returns them newest first).
 func latestDeploy(page runsJSON, file, branch string) (runJSON, bool) {
 	for _, r := range page.WorkflowRuns {
-		if r.HeadBranch == branch && isWorkflow(r, file) {
+		if (branch == "*" || r.HeadBranch == branch) && isWorkflow(r, file) {
 			return r, true
 		}
 	}
@@ -98,8 +103,25 @@ func deployState(r runJSON) approval.Deploy {
 	return approval.DeployUnknown
 }
 
+var mergeTitle = regexp.MustCompile(`^Merge pull request (#\d+) from `)
+
+// runTitle is what a run was about. For a merged pull request GitHub gives "Merge
+// pull request #12 from branch"; its title is in the body of the commit message.
+func runTitle(r runJSON) string {
+	m := mergeTitle.FindStringSubmatch(r.Title)
+	if m == nil {
+		return r.Title
+	}
+	_, body, _ := strings.Cut(r.HeadCommit.Message, "\n")
+	title, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
+	if title = strings.TrimSpace(title); title == "" {
+		return r.Title
+	}
+	return title + " (" + m[1] + ")"
+}
+
 func deployFromRun(branch string, r runJSON, now time.Time) model.Deploy {
-	return model.Deploy{Branch: branch, State: deployState(r), Status: model.Status{LastGood: now}, UpdatedAt: r.UpdatedAt, URL: r.HTMLURL}
+	return model.Deploy{Branch: branch, Ref: r.HeadBranch, Title: runTitle(r), State: deployState(r), Status: model.Status{LastGood: now}, UpdatedAt: r.UpdatedAt, URL: r.HTMLURL}
 }
 
 type runnersJSON struct {

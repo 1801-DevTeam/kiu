@@ -6,7 +6,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-**Status:** v0.5.2. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.6.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -20,8 +20,9 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
   existing `gh` login: read-only `gh api` calls for pull requests, reviews, checks,
   Actions runs and runners. Pages open in your browser only when you press `enter`. `kiu` never writes to GitHub and never reads your token.
 - **What it keeps on disk**, all in your home directory: the optional config file
-  (`~/.config/kiu/config.toml`) and the agent session states written by the hooks
-  (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)). The only free
+  (`~/.config/kiu/config.toml`), the agent session states written by the hooks
+  (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)) and the last limits
+  of Claude (`~/.local/state/kiu/limits/`, see [AI limits](#ai-limits)). The only free
   text in them is the name you gave a session. Prompts, messages, tool input and
   transcripts are never stored. GitHub data is kept in memory only.
 - **Removing everything**: delete the binary, `~/.config/kiu` and `~/.local/state/kiu`
@@ -73,9 +74,12 @@ into one line per repository. At the bottom, **Actions** (running and queued job
 - **Runners** lists self-hosted runners only: GitHub-hosted ones cannot be listed, and
   reading self-hosted ones needs admin access. The box is hidden when there are none
   or access is denied; `runners = false` in the config skips them entirely.
-- **Release / deploy** shows, per repository, the last run of your deploy workflow on
-  the default branch. It appears once `deploy_workflow` is set (a workflow file name
-  such as `deploy.yml`); the same state is part of the ready-to-merge rule.
+- **Release / deploy** shows, per repository, the last run of the workflow that deploys:
+  what went out, when, and whether it worked. It appears once `deploy_workflow` is set (see
+  [Deploys](#deploys)); the same state is part of the ready-to-merge rule.
+
+Under the totals, one line shows how much of your Claude and Codex subscriptions is used
+(see [AI limits](#ai-limits)).
 
 Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`. Pass one
 as an argument (`kiu prs`, also with `--once`) or press `1`–`4` in the live screen.
@@ -122,6 +126,7 @@ owners = ["my-user", "my-org"]   # default: your gh login and its organisations
 include = ["my-org/*"]           # owner/repo globs; empty means all
 exclude = ["my-org/archive-*"]
 deploy_workflow = "deploy.yml"   # workflow file whose last run is the deploy state
+deploy_repos = []                # repositories that deploy differently, see Deploys
 runner_repos = []                # repositories whose own runners to list
 refresh_seconds = 60             # minimum 30
 request_budget = 60              # REST calls per refresh, minimum 3
@@ -129,6 +134,7 @@ active_days = 3                  # repositories pushed within this window get Ac
 repo_limit = 30                  # most recently pushed repositories per owner
 stale_hours = 12                 # agent sessions idle this long are marked stale
 notifications = false            # true: desktop notification when an agent asks for permission
+ai_limits = true                 # false: no line with the Claude and Codex limits
 require_approval = true          # false: a pull request can be ready without an approval
 
 # Optional: let a comment count as approval for the current head commit.
@@ -151,6 +157,59 @@ review by an AI tool or by yourself. When enabled, a comment counts if it comes 
 the `approve` or `reject` text. For each author only the latest such comment counts, and any
 `reject` wins over the others' approvals. After a new commit the old comments no longer
 count. `kiu` only reads these comments: it never writes them.
+
+### Deploys
+
+`deploy_workflow` is the workflow file that deploys most of your repositories, from their
+default branch. `deploy_repos` lists the exceptions, each as `owner/repo: file`, with
+`@branch` when it deploys from another branch, or `@*` when it runs on any branch or tag:
+
+```toml
+deploy_workflow = "deploy.yml"
+deploy_repos = ["my-org/site: publish.yml", "my-org/app: deploy.yml@production", "my-org/tool: release.yml@*"]
+```
+
+```
+deployed   site  Fix the contact form                                   2h
+deploying  app   Faster search (#12)                                    1m  production
+released   tool  Faster start                                           3d  v1.2.0
+never      new   deploy.yml has never run on main
+missing    old   no depoly.yml here: check deploy_repos in the options
+```
+
+Workflows with `release` in their file name read `released`: they publish a program rather
+than a site. A repository listed in `deploy_repos` is shown even when nothing was pushed in
+the last `active_days`. When it deploys from one other branch, that deploy does not hold the
+pull requests into the rest.
+
+## AI limits
+
+The second line of the screen shows how much of each subscription is used, for every limit
+the agent reports:
+
+```
+AI  Claude 5h 22% week 30% · Codex 5h 7% week 81% until Fri 18:20
+```
+
+It turns amber from 80% and red from 95%, with the time the limit starts again. These are the
+numbers the agents last wrote on this machine: use from elsewhere shows at their next answer,
+and numbers older than an hour say so. `ai_limits = false` hides the line.
+
+- **Codex** needs nothing: kiu reads the numbers, and only those, from the end of its latest
+  session files in `~/.codex/sessions` (or `$CODEX_HOME`). Directories named after it, such as
+  `~/.codex-work`, are shown as other accounts. That file format is not documented: if it
+  changes, Codex disappears from the line and the rest keeps working.
+- **Claude Code** gives its limits only to a status line, and only with a Claude subscription.
+  `kiu hook install` adds one, `kiu statusline`, which prints the model and the limits under
+  the prompt and records the percentages. If you already have your own, it stays: pass the same
+  input to kiu from your script, for example
+
+  ```sh
+  input=$(cat)
+  printf '%s' "$input" | kiu statusline > /dev/null
+  ```
+
+  Accounts kept apart with `CLAUDE_CONFIG_DIR` (such as `~/.claude-work`) are shown separately.
 
 ## Agent sessions
 
@@ -201,7 +260,8 @@ file. If an event is already there, add the entry to its list and keep the other
     "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
     "Stop":               [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
     "SessionEnd":         [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }]
-  }
+  },
+  "statusLine": { "type": "command", "command": "kiu statusline" }
 }
 ```
 
@@ -290,7 +350,7 @@ Go puts it in `~/go/bin` (or `$GOBIN`), which must be on your `PATH`.
 
 ## Uninstall
 
-First delete the entries that run `kiu hook` from `~/.claude/settings.json`,
+First delete the entries that run `kiu hook` or `kiu statusline` from `~/.claude/settings.json`,
 `~/.codex/hooks.json` and `~/.codex/config.toml`. Then remove the program with
 `brew uninstall kiu && brew untap 1801-devteam/kiu`, or delete the binary if you
 installed it by hand. Last, delete the folders `~/.config/kiu` and `~/.local/state/kiu`.

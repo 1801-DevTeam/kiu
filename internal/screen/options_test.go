@@ -35,8 +35,8 @@ func TestOptionsEditAndSave(t *testing.T) {
 	for _, r := range ", me" {
 		press(m, string(r))
 	}
-	press(m, "enter", "tab", "enter") // Approval: require approval off
-	press(m, "tab", "tab")            // Refresh: one step more
+	press(m, "enter", "tab", "tab", "enter") // Approval: require approval off
+	press(m, "tab", "tab")                   // Refresh: one step more
 	m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	if v := m.View(); !strings.Contains(v, "‹ 90 ›") || !strings.Contains(v, "not saved yet") {
 		t.Fatalf("change not shown:\n%s", v)
@@ -63,7 +63,7 @@ func TestOptionsRefuseAndDiscard(t *testing.T) {
 	if !m.options.editing || !strings.Contains(m.View(), "invalid owner") {
 		t.Errorf("invalid owner accepted:\n%s", m.View())
 	}
-	press(m, "esc", "tab", "enter", "esc")
+	press(m, "esc", "tab", "tab", "enter", "esc")
 	if m.options == nil || !strings.Contains(m.View(), "not saved") {
 		t.Fatal("esc drops the changes without asking")
 	}
@@ -80,7 +80,7 @@ func TestOptionsStayOpenWhenSavingFails(t *testing.T) {
 	file := ""
 	m := withOptions(t, &file, 100, 30)
 	m.d.SaveConfig = func(string) error { return errors.New("read-only") }
-	if press(m, "tab", "enter", "s") != nil || m.reload || !strings.Contains(m.View(), "read-only") {
+	if press(m, "tab", "tab", "enter", "s") != nil || m.reload || !strings.Contains(m.View(), "read-only") {
 		t.Errorf("failure not shown:\n%s", m.View())
 	}
 }

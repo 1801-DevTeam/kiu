@@ -19,7 +19,8 @@ var Options = []Option{
 	{Tab: "GitHub", Key: "owners", Label: "Owners", Empty: "you and your organisations", Help: "Users and organisations to watch, separated by commas."},
 	{Tab: "GitHub", Key: "include", Label: "Only these repos", Empty: "all", Help: "Patterns such as my-org/*, separated by commas."},
 	{Tab: "GitHub", Key: "exclude", Label: "Hide these repos", Empty: "none", Help: "Patterns such as my-org/archive-*, separated by commas."},
-	{Tab: "GitHub", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "File name of the workflow that deploys, such as deploy.yml. Its last run is the deploy state, and a pull request is ready only when it is green."},
+	{Tab: "Deploys", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "File name of the workflow that deploys, such as deploy.yml. Its last run is the deploy state, and a pull request is ready only when it is green."},
+	{Tab: "Deploys", Key: "deploy_repos", Label: "Other repos", Empty: "none", Help: "Repositories that deploy differently, separated by commas: my-org/site: release.yml, my-org/app: deploy.yml@production."},
 	{Tab: "GitHub", Key: "runners", Label: "Show runners", Help: "List self-hosted runners. Reading them needs admin access."},
 	{Tab: "GitHub", Key: "runner_repos", Label: "Runner repos", Empty: "none", Help: "Repositories (owner/repo) that have their own runners, separated by commas."},
 	{Tab: "GitHub", Key: "active_days", Label: "Active days", Step: 1, Help: "Actions are read only for repositories pushed within this many days (1 to 30)."},
@@ -32,6 +33,7 @@ var Options = []Option{
 	{Tab: "Approval", Key: "approval_comment.reject", Label: "Rejection text", Help: "The text that rejects. Any rejection wins over the approvals of others."},
 	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent asks for permission."},
 	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "Agent sessions idle this long are marked stale."},
+	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "Show at the top how much of your Claude and Codex subscriptions is used."},
 	{Tab: "Refresh", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How often GitHub is read (minimum 30)."},
 	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most GitHub REST calls one refresh may use (minimum 3)."},
 }
@@ -49,6 +51,10 @@ func (c Config) Value(key string) any {
 		return c.RunnerRepos
 	case "deploy_workflow":
 		return c.DeployWorkflow
+	case "deploy_repos":
+		return c.DeployRepos
+	case "ai_limits":
+		return c.AILimits
 	case "refresh_seconds":
 		return int(c.Refresh / time.Second)
 	case "stale_hours":

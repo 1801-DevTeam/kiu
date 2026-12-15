@@ -35,7 +35,8 @@ type Config struct {
 	Owners          []string // empty: the gh user plus their orgs
 	Include         []string // "owner/repo" glob patterns; empty means all
 	Exclude         []string
-	DeployWorkflow  string // workflow file name, e.g. "deploy.yml"; empty disables deploys
+	DeployWorkflow  string   // workflow file name, e.g. "deploy.yml"; empty disables deploys
+	DeployRepos     []string // "owner/repo: file.yml@branch", the exceptions to DeployWorkflow
 	RunnerRepos     []string
 	Runners         bool // read self-hosted runners; false skips them entirely
 	Refresh         time.Duration
@@ -43,6 +44,7 @@ type Config struct {
 	RequestBudget   int
 	ActiveDays      int
 	RepoLimit       int
+	AILimits        bool // show how much of the AI subscriptions is used
 	RequireApproval bool // false: ready without an approval, for who works alone
 	Notifications   bool // desktop notification when an agent asks for permission
 	ApprovalRule    CommentRule
@@ -58,6 +60,7 @@ func Default() Config {
 		ActiveDays:      3,
 		RepoLimit:       30,
 		RequireApproval: true,
+		AILimits:        true,
 		ApprovalRule: CommentRule{
 			SHAPattern: "commit: {sha}",
 			Approve:    "APPROVED: yes",
@@ -121,6 +124,10 @@ func (c *Config) set(k string, v value) error {
 		return asStrings(v, &c.RunnerRepos)
 	case "deploy_workflow":
 		return asString(v, &c.DeployWorkflow)
+	case "deploy_repos":
+		return asStrings(v, &c.DeployRepos)
+	case "ai_limits":
+		return asBool(v, &c.AILimits)
 	case "refresh_seconds":
 		return asDuration(v, time.Second, &c.Refresh)
 	case "stale_hours":
@@ -173,6 +180,17 @@ func (c *Config) validate() error {
 	if c.DeployWorkflow != "" && !gh.ValidWorkflowFile(c.DeployWorkflow) {
 		return fmt.Errorf("deploy_workflow: want a workflow file name such as deploy.yml, got %q", c.DeployWorkflow)
 	}
+	seen := map[string]bool{}
+	for _, s := range c.DeployRepos {
+		r, err := parseDeployRepo(s)
+		if err != nil {
+			return err
+		}
+		if seen[strings.ToLower(r.repo)] {
+			return fmt.Errorf("deploy_repos: %s is there twice", r.repo)
+		}
+		seen[strings.ToLower(r.repo)] = true
+	}
 	switch {
 	case c.Refresh < MinRefresh:
 		return fmt.Errorf("refresh_seconds: minimum is %d", int(MinRefresh/time.Second))
@@ -200,6 +218,32 @@ func (c *Config) validate() error {
 		}
 	}
 	return nil
+}
+
+type deployRepo struct{ repo, file, branch string }
+
+func parseDeployRepo(s string) (deployRepo, error) {
+	repo, rest, ok := strings.Cut(s, ":")
+	file, branch, at := strings.Cut(strings.TrimSpace(rest), "@")
+	r := deployRepo{strings.TrimSpace(repo), strings.TrimSpace(file), strings.TrimSpace(branch)}
+	owner, name, slash := strings.Cut(r.repo, "/")
+	if !ok || !slash || !gh.ValidOwner(owner) || !gh.ValidRepo(name) || !gh.ValidWorkflowFile(r.file) ||
+		at && r.branch != "*" && !gh.ValidBranch(r.branch) {
+		return r, fmt.Errorf("deploy_repos: want owner/repo: deploy.yml or owner/repo: deploy.yml@branch, got %q", s)
+	}
+	return r, nil
+}
+
+// Deploy returns the workflow that deploys the repository "owner/name" and the
+// branch it deploys from: "" for the default branch, "*" for any branch or tag.
+// own is true when the repository has its own entry in deploy_repos.
+func (c Config) Deploy(full string) (file, branch string, own bool) {
+	for _, s := range c.DeployRepos {
+		if r, err := parseDeployRepo(s); err == nil && strings.EqualFold(r.repo, full) {
+			return r.file, r.branch, true
+		}
+	}
+	return c.DeployWorkflow, "", false
 }
 
 // Wants reports whether the repository "owner/name" passes include and exclude.

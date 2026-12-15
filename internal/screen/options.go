@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,7 +164,11 @@ func (o *options) view(w, h int) string {
 			names = append(names, dim.Render(" "+t+" "))
 		}
 	}
-	lines := []string{strings.Join(names, ""), ""}
+	head := strings.Join(names, "")
+	if ansi.StringWidth(head) > inner { // narrow: only the open one
+		head = names[o.tab] + dim.Render(fmt.Sprintf(" %d of %d", o.tab+1, len(tabs)))
+	}
+	lines := []string{head, ""}
 
 	const labelW = 22
 	valueW := inner - 2 - labelW

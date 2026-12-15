@@ -65,13 +65,17 @@ func RunsEndpoint(owner, repo string, perPage int) (Endpoint, error) {
 	return Endpoint{fmt.Sprintf("repos/%s/%s/actions/runs?per_page=%d", owner, repo, clamp(perPage))}, nil
 }
 
-// WorkflowRunsEndpoint lists the latest runs of one workflow on one branch.
+// WorkflowRunsEndpoint lists the latest run of one workflow on one branch, or on
+// any branch or tag with "*".
 func WorkflowRunsEndpoint(owner, repo, file, branch string) (Endpoint, error) {
 	if err := checkRepo(owner, repo); err != nil {
 		return Endpoint{}, err
 	}
 	if !ValidWorkflowFile(file) {
 		return Endpoint{}, fmt.Errorf("invalid workflow file %q", file)
+	}
+	if branch == "*" {
+		return Endpoint{fmt.Sprintf("repos/%s/%s/actions/workflows/%s/runs?per_page=1", owner, repo, file)}, nil
 	}
 	if !ValidBranch(branch) {
 		return Endpoint{}, fmt.Errorf("invalid branch %q", branch)

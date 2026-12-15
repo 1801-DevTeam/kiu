@@ -23,6 +23,8 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -mod=readonly -trimpath \
     -ldflags "-s -w -X main.version=$version" -o "dist/$name/kiu" ./cmd/kiu
   cp LICENSE README.md dist/NOTICE "dist/$name/"
+  mkdir "dist/$name/docs"
+  cp docs/*.md "dist/$name/docs/"
   tar -C dist -czf "dist/$name.tar.gz" "$name"
   rm -r "dist/${name:?}"
 done

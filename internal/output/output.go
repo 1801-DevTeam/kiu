@@ -634,7 +634,7 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 			r = 3
 		}
 		if a.Stale {
-			r += 4
+			r = 4 // one last group, oldest first
 		}
 		return r
 	}
@@ -651,7 +651,7 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 	}
 	var out []Row
 	for _, a := range list {
-		project := Sanitize(a.Project)
+		project := ansi.Truncate(Sanitize(a.Project), 24, "…") // a long folder name must not push the state off the line
 		if project == "" {
 			project = "-"
 		}

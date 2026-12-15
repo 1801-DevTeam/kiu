@@ -342,8 +342,13 @@ func (m *Model) View() string {
 		need += minBox
 	}
 	if need > bodyH {
-		// Not every box fits even at its minimum: show the focused one alone.
+		// Not every box fits even at its minimum: show the focused one, under
+		// the agents box when there is room for both, since agents stay in sight.
 		layout, heights = [][]int{{m.focus}}, []int{bodyH}
+		if m.focus != 0 && bodyH >= 2*minBox {
+			top := min(max(len(content[0])+2, minBox), bodyH-minBox)
+			layout, heights = [][]int{{0}, {m.focus}}, []int{top, bodyH - top}
+		}
 	} else {
 		fit(heights, bodyH, grow)
 	}

@@ -289,7 +289,7 @@ func hookInstall(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	bin := "kiu"
-	if exe, err := os.Executable(); err == nil && filepath.IsAbs(exe) && !strings.Contains(exe, "go-build") {
+	if exe, err := os.Executable(); err == nil && filepath.IsAbs(exe) {
 		bin = exe // the full path works even when kiu is not on the hook's PATH
 	}
 	fmt.Fprint(stdout, hookSettings(bin))

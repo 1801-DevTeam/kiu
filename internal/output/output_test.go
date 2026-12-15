@@ -271,6 +271,8 @@ func TestAgentRows(t *testing.T) {
 		{Agent: "claude", ID: "cccc2222", Project: "flows", State: "working", UpdatedAt: now},
 		{Agent: "claude", ID: "dddd", Project: "kiucli", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
 		{Agent: "claude", ID: "eeee", Project: "old", State: "needs_permission", UpdatedAt: now.Add(-time.Hour), Stale: true},
+		{Agent: "codex", ID: "ffff", Project: "older", State: "working", UpdatedAt: now.Add(-2 * time.Hour), Stale: true},
+		{Agent: "codex", ID: "gggg", Project: strings.Repeat("x", 40), State: "waiting_input", UpdatedAt: now.Add(-time.Hour)},
 	}}
 	var got []string
 	for _, r := range Rows(s, now) {
@@ -280,9 +282,11 @@ func TestAgentRows(t *testing.T) {
 	}
 	want := []string{
 		"Claude · kiucli — waiting for your approval: Bash 1m",
+		"Codex · " + strings.Repeat("x", 23) + "… — waiting for your answer 1h",
 		"Codex · ri — waiting for your answer 2m",
 		"Claude · flows (aaaa) — finished, your turn 1m",
 		"Claude · flows (cccc) — working 0s",
+		"Codex · older — working (no recent activity) 2h",
 		"Claude · old — waiting for your approval (no recent activity) 1h",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

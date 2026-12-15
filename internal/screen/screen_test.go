@@ -342,15 +342,15 @@ func TestNoDeployBoxWhenNothingTracked(t *testing.T) {
 	}
 }
 
-func TestSmallScreenShowsFocusedBoxAlone(t *testing.T) {
+func TestSmallScreenShowsAgentsAndFocusedBox(t *testing.T) {
 	f := &fake{snap: snap(5)}
 	m := newModel(t, f, 80, 19) // narrow: 6 stacked boxes need 18 rows plus header and help
 	refresh(m, m.start())
 	m.focus = 5
 	v := m.View()
 	lines := strings.Split(v, "\n")
-	if len(lines) != 19 || !strings.Contains(v, "Release / deploy") || strings.Contains(v, "Agents 1") {
-		t.Errorf("want the focused box alone:\n%s", v)
+	if len(lines) != 19 || !strings.Contains(v, "Release / deploy") || !strings.Contains(v, "Agents 1") || strings.Contains(v, "Actions") {
+		t.Errorf("want the agents box and the focused box:\n%s", v)
 	}
 	m.Update(key("?"))
 	m.refreshErr = "GitHub: the GitHub CLI (gh) was not found"

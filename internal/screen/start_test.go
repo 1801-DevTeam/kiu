@@ -7,8 +7,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/1801-DevTeam/kiu/internal/github"
 )
 
 func starting(w, h int) *Model {
@@ -23,8 +21,6 @@ func starting(w, h int) *Model {
 	m.start()
 	return m
 }
-
-func shown(m *Model) bool { return strings.Contains(m.View(), "any key") }
 
 func TestStartScreenFits(t *testing.T) {
 	for _, size := range [][2]int{{40, 10}, {80, 10}, {80, 11}, {80, 12}, {44, 19}, {44, 20}, {72, 54}, {200, 12}} {
@@ -59,7 +55,7 @@ func TestStartScreenMoves(t *testing.T) {
 	if m.View() == before || !strings.Contains(before, "by 1801") {
 		t.Error("no animation, or no name under the logo")
 	}
-	m.Update(startMsg{last: true})
+	m.Update(key("x"))
 	if _, cmd := m.Update(rainMsg{}); cmd != nil {
 		t.Error("the animation goes on after the start screen")
 	}
@@ -80,39 +76,34 @@ func TestRainKeepsTextReadable(t *testing.T) {
 	}
 }
 
-func TestStartScreenEnds(t *testing.T) {
-	part := snap(1)
-	data := progressMsg(github.Progress{Stage: "repositories", Total: 2, Partial: &part})
-
-	m := starting(100, 30) // data first: it stays long enough to be read
-	m.Update(data)
-	if !shown(m) {
-		t.Error("gone before it can be read")
-	}
-	m.Update(startMsg{})
-	if shown(m) {
-		t.Error("still there with the data ready")
-	}
-
-	m = starting(100, 30) // slow GitHub
-	m.Update(startMsg{})
-	if !shown(m) {
-		t.Error("gone with nothing to show")
-	}
-	m.Update(startMsg{last: true})
-	if shown(m) {
-		t.Error("hides the agents for too long")
+func TestStartScreenWaitsForAKey(t *testing.T) {
+	for _, msg := range []resultMsg{{snap: snap(1)}, {err: "offline"}} {
+		m := starting(100, 40)
+		m.Update(msg)
+		if !strings.Contains(m.View(), "Ready") {
+			t.Errorf("%q: does not say it is ready", msg.err)
+		}
+		m.Update(key("2"))
+		if m.starting || m.view != "all" {
+			t.Error("a key only leaves it")
+		}
 	}
 
-	m = starting(100, 30)
-	m.Update(key("2"))
-	if shown(m) || m.view != "all" {
-		t.Error("a key only skips it")
+	m := starting(100, 40) // an impatient user
+	m.Update(key("x"))
+	if m.starting {
+		t.Error("cannot be skipped")
+	}
+
+	m = starting(100, 40)
+	m.Update(key("o"))
+	if m.starting || m.options == nil {
+		t.Error("o does not open the options")
 	}
 	if _, cmd := starting(100, 30).Update(key("q")); cmd == nil {
 		t.Error("q does not quit")
 	}
-	if m := newModel(t, &fake{snap: snap(1)}, 100, 30); shown(m) {
+	if m := newModel(t, &fake{snap: snap(1)}, 100, 30); m.starting {
 		t.Error("shown without settings")
 	}
 }

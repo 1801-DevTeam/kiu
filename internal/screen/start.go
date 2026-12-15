@@ -11,15 +11,6 @@ import (
 	"github.com/1801-DevTeam/kiu/internal/output"
 )
 
-// The start screen stays until the first pull requests arrive, between these two
-// limits: long enough to be read, short enough not to hide an agent that waits.
-const (
-	startMin = 2 * time.Second
-	startMax = 5 * time.Second
-)
-
-type startMsg struct{ last bool }
-
 // The name; a # is a solid cell.
 var logo = []string{
 	"    ###  ###  ######  ###  ###    ",
@@ -30,6 +21,8 @@ var logo = []string{
 }
 
 const by = "by 1801"
+
+var introStyle = "panel" // PROVA: panel o soft
 
 var (
 	rainGlyphs = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789") // all one cell wide
@@ -70,6 +63,9 @@ func drop(x, y, frame int) string {
 		return " "
 	}
 	glyph := rainGlyphs[(seed+y*13+frame/4*(x%3))%len(rainGlyphs)]
+	if introStyle == "soft" {
+		color = min(color+2, len(rainColors)-1)
+	}
 	return lipgloss.NewStyle().Foreground(rainColors[color]).Render(string(glyph))
 }
 
@@ -92,7 +88,7 @@ func overRain(text string, frame int) string {
 			if !full[x] {
 				continue
 			}
-			if last >= 0 && x-last <= 6 {
+			if last >= 0 && (introStyle == "panel" || x-last <= 6) {
 				for i := last; i < x; i++ {
 					full[i] = true
 				}
@@ -120,29 +116,27 @@ func overRain(text string, frame int) string {
 	return strings.Join(lines, "\n")
 }
 
-// startTimers end the start screen.
-func startTimers() tea.Cmd {
-	after := func(d time.Duration, last bool) tea.Cmd {
-		return tea.Tick(d, func(time.Time) tea.Msg { return startMsg{last} })
-	}
-	return tea.Batch(after(startMin, false), after(startMax, true), rain())
-}
-
 // startView draws the logo with the main settings beside it, or below on narrow screens.
 func (m *Model) startView(w, h int) string {
-	dim := lipgloss.NewStyle().Foreground(colDim)
+	label := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#166534", Dark: "#86EFAC"})
+	text := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#000000", Dark: "#FFFFFF"})
+	frame := lipgloss.NewStyle()
+	if introStyle == "panel" {
+		frame = frame.Border(lipgloss.RoundedBorder()).BorderForeground(colLogo).Padding(1, 2)
+	}
+	fw, fh := frame.GetFrameSize()
 	logoW, art := len(logo[0]), drawLogo()
 	const gap, labelW = 3, 11
 	rows := max(len(m.d.Start)+1, len(art)) // with the version
-	beside := w >= logoW+gap+labelW+24 && h >= rows+2
-	room := w - 2
+	beside := w >= logoW+gap+labelW+23+fw && h >= rows+2
+	room := w - 2 - fw
 	if beside {
-		room = w - logoW - gap - 2
+		room = w - logoW - gap - 2 - fw
 	}
-	settings := []string{bold.Render("kiu " + output.Sanitize(m.d.Version))}
+	settings := []string{text.Render("kiu " + output.Sanitize(m.d.Version))}
 	for _, f := range m.d.Start {
 		pad := strings.Repeat(" ", max(labelW-len(f[0]), 1))
-		settings = append(settings, ansi.Truncate(dim.Render(f[0]+pad)+output.Sanitize(f[1]), room, "…"))
+		settings = append(settings, ansi.Truncate(label.Render(f[0]+pad)+text.Render(output.Sanitize(f[1])), room, "…"))
 	}
 	var body string
 	switch {
@@ -159,6 +153,13 @@ func (m *Model) startView(w, h int) string {
 	if p := m.progressText(); p != "" {
 		state = p
 	}
-	body = lipgloss.JoinVertical(lipgloss.Center, body, "", dim.Render(ansi.Truncate(state+" · o options · any key to skip", w-2, "…")))
+	state += " · o options · any key to skip"
+	if m.loaded {
+		state = "Ready · press any key · o options"
+	}
+	body = lipgloss.JoinVertical(lipgloss.Center, body, "", text.Render(ansi.Truncate(state, w-2, "…")))
+	if lipgloss.Width(body)+fw <= w && lipgloss.Height(body)+fh <= h {
+		body = frame.Render(body)
+	}
 	return overRain(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, body), m.frame)
 }

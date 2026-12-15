@@ -2,9 +2,9 @@
 
 ## v0.7.0
 
-- **Start screen**: the logo and your main settings while the first data arrives, for 2 to 5
-  seconds. `o` changes them, any other key skips. `start_screen = false` turns it off. In the
-  options, Refresh is now Screen.
+- **Start screen**: the logo and your main settings while the first data arrives, until you
+  press a key. `o` opens the options. `start_screen = false` turns it off. In the options,
+  Refresh is now Screen.
 
 ## v0.6.1
 

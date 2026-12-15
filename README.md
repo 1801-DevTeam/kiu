@@ -78,9 +78,9 @@ into one line per repository. At the bottom, **Actions** (running and queued job
   what went out, when, and whether it worked. It appears once `deploy_workflow` is set (see
   [Deploys](#deploys)); the same state is part of the ready-to-merge rule.
 
-At the start, while the first data arrives, kiu shows its logo and your main settings, for 2
-to 5 seconds. Press `o` to change them, any other key to skip. `start_screen = false` turns it
-off.
+At the start kiu shows its logo and your main settings while the first data arrives, and
+stays there until you press a key: `o` opens the options, `q` quits, any other key goes on.
+`start_screen = false` turns it off.
 
 Under the totals, one line shows how much of your Claude and Codex subscriptions is used
 (see [AI limits](#ai-limits)).

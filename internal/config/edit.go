@@ -46,7 +46,7 @@ var Options = []Option{
 	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
 	{Tab: "Screen", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
 	{Tab: "Screen", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most REST calls one reading may make (minimum 3); pull requests are read apart. If it is not enough, what is left out says not refreshed."},
-	{Tab: "Screen", Key: "start_screen", Label: "Start screen", Help: "The logo and your main settings while the first data arrives, for a few seconds."},
+	{Tab: "Screen", Key: "start_screen", Label: "Start screen", Help: "The logo and your main settings while the first data arrives, until you press a key."},
 }
 
 // Value returns a setting by key, as a string, an int, a bool or a []string.

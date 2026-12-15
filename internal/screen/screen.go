@@ -101,7 +101,7 @@ type Model struct {
 	visible   []int // boxes on screen in the current view, in focus order
 
 	starting bool // the start screen is shown
-	readable bool // it has been for long enough
+	loaded   bool // the first refresh is over, well or badly
 	frame    int  // of its animation
 
 	options *options // the options screen, when open
@@ -141,7 +141,7 @@ func (m *Model) readLimits() {
 // Init starts the first refresh and the 2-second tick.
 func (m *Model) Init() tea.Cmd {
 	if m.starting {
-		return tea.Batch(m.start(), tick(), startTimers())
+		return tea.Batch(m.start(), tick(), rain())
 	}
 	return tea.Batch(m.start(), tick())
 }
@@ -195,25 +195,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // nothing left to animate
 		}
 		m.frame++
-		return m, rain()
-	case startMsg:
-		m.readable = true
-		if msg.last {
-			m.starting = false
+		if m.loaded && m.frame > 600 { // a minute: it stays still if left alone
+			return m, nil
 		}
+		return m, rain()
 	case openedMsg:
 		if msg.err != nil {
 			m.message = output.Sanitize(msg.err.Error())
 		}
 	case resultMsg:
 		m.refreshing, m.partial, m.refreshErr = false, nil, msg.err
+		m.loaded = true
 		if msg.err == "" {
 			m.snap, m.refreshedAt = msg.snap, m.d.Now()
 		}
 		m.next = m.d.Now().Add(m.d.Interval())
-	}
-	if m.readable && (m.partial != nil && m.progress.Stage == "repositories" || !m.refreshing) {
-		m.starting = false // there is something to show
 	}
 	return m, nil
 }

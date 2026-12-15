@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1
+
+- **Fix:** Claude Code sessions that had simply finished a turn showed as "waiting for
+  your answer". Claude sends its `idle_prompt` notification after any turn left alone
+  for about a minute, so kiu now ignores it: only a permission request counts as
+  waiting. Sessions recorded by v0.1.0 in that state read as "finished, your turn".
+
 ## v0.1.0
 
 First release.

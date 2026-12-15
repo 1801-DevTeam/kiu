@@ -13,7 +13,6 @@ type State string
 
 const (
 	NeedsPermission State = "needs_permission"
-	WaitingInput    State = "waiting_input"
 	Working         State = "working"
 	TurnFinished    State = "turn_finished"
 )
@@ -26,8 +25,6 @@ func Text(s State, tool string) string {
 			return "needs permission: " + tool
 		}
 		return "needs permission"
-	case WaitingInput:
-		return "waiting for input"
 	case Working:
 		return "working"
 	case TurnFinished:
@@ -75,9 +72,7 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 		switch in.NotificationType {
 		case "permission_prompt":
 			ev.State = NeedsPermission
-		case "idle_prompt":
-			ev.State = WaitingInput
-		default:
+		default: // idle_prompt fires after every finished turn left alone ~60s: not a question, Stop already said TurnFinished
 			return Event{}, false
 		}
 	case "PermissionRequest":

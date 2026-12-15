@@ -636,17 +636,17 @@ func skipEscape(rs []rune, i int) int {
 }
 
 // agentRows reads like sentences, "Claude · kiucli  — waiting for your approval:
-// Bash  4m": permission requests first, then questions, then finished turns,
+// Bash  4m": permission requests first, then finished turns,
 // each group oldest first; sessions still working and stale ones last.
 func agentRows(s model.Snapshot, now time.Time) []Row {
-	rank := map[string]int{"needs_permission": 0, "waiting_input": 1, "turn_finished": 2}
+	rank := map[string]int{"needs_permission": 0, "turn_finished": 1}
 	order := func(a model.Agent) int {
 		r, ok := rank[a.State]
 		if !ok {
-			r = 3
+			r = 2
 		}
 		if a.Stale {
-			r = 4 // one last group, oldest first
+			r = 3 // one last group, oldest first
 		}
 		return r
 	}
@@ -678,8 +678,6 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 			if a.Tool != "" {
 				row.Title += ": " + Sanitize(a.Tool)
 			}
-		case "waiting_input":
-			row.Title, row.Tone = "— waiting for your answer", Warn
 		case "turn_finished":
 			row.Title, row.Tone = "— finished, your turn", Good
 		default:

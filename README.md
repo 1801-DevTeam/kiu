@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.1.0, first release. macOS and Linux.
+**Status:** v0.1.1. macOS and Linux.
 
 ## Privacy
 
@@ -38,7 +38,7 @@ against `checksums.txt` and put `kiu` in a directory on your `PATH`. Each step r
 if the previous one succeeded, so nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.1.0
+v=v0.1.1
 os=darwin    # or linux
 arch=arm64   # or amd64
 a="kiu_${v}_${os}_${arch}"
@@ -71,7 +71,7 @@ kiu hook install --print   # the hook settings for Claude Code and Codex
 
 ## The live screen
 
-What needs you comes first: **Agents** waiting for an answer and pull requests
+What needs you comes first: **Agents** waiting for you and pull requests
 **Ready to merge**. Then the other **Pull requests**, each with one reason it is
 blocked (`conflicts`, `CI failed`, `needs approval`, ...), and Dependabot updates folded
 into one line per repository. At the bottom, **Actions** (running and queued jobs),
@@ -143,7 +143,6 @@ with how long the agent has been waiting:
 
 ```
 Claude · kiucli  — waiting for your approval: Bash   4m
-Codex · web-app  — waiting for your answer           9m
 Claude · flows   — finished, your turn               1h
 ```
 
@@ -177,8 +176,7 @@ approve them with `/hooks`.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
-id, the working directory, the state (needs permission, waiting for input, working,
-turn finished), the tool name of a permission request, and the time. Prompts, messages,
+id, the working directory, the state (needs permission, working, turn finished), the tool name of a permission request, and the time. Prompts, messages,
 tool input and transcripts are never stored; the line kiu shows is built from the state
 and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.

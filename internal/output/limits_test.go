@@ -18,8 +18,8 @@ func TestLimitsLine(t *testing.T) {
 	}
 	for width, want := range map[int]string{
 		0:  "AI  Claude 5h 81% until 14:00 week 30% · Codex week 96% until Mon 12:00 (3h ago)",
-		75: "AI  Claude 5h 81% until 14:00 week 30% · Codex week 96% until Mon 12:00",
-		64: "AI  Claude 5h 81% until 14:00 · Codex week 96% until Mon 12:00",
+		75: "AI  Claude 5h 81% until 14:00 · Codex week 96% until Mon 12:00 (3h ago)",
+		64: "AI  Claude 5h 81% · Codex week 96% (3h ago)",
 	} {
 		if got := Plain(Limits(all, at, width)); got != want {
 			t.Errorf("width %d:\n got %q\nwant %q", width, got, want)

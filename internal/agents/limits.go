@@ -159,12 +159,15 @@ func CodexLimits(home string) []model.AILimits {
 	homes, _ := filepath.Glob(globQuote(home) + "-*")
 	var out []model.AILimits
 	for _, h := range append([]string{home}, homes...) {
+		var last model.AILimits // the newest file may hold older numbers than another
 		for _, f := range newestSessions(filepath.Join(h, "sessions")) {
-			if l, ok := codexFile(f); ok {
-				l.Name = accountName("Codex", h, ".codex")
-				out = append(out, l)
-				break
+			if l, ok := codexFile(f); ok && (last.Windows == nil || l.UpdatedAt.After(last.UpdatedAt)) {
+				last = l
 			}
+		}
+		if last.Windows != nil {
+			last.Name = accountName("Codex", h, ".codex")
+			out = append(out, last)
 		}
 	}
 	return out

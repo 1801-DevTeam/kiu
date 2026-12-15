@@ -480,6 +480,9 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 			break
 		}
 	}
+	if r.DeployBranch == "*" { // one deploy for every branch
+		branches = []string{"*"}
+	}
 	prev := r.Deploys
 	r.Deploys = nil
 	for _, b := range branches {
@@ -603,7 +606,7 @@ func evaluateReady(r *model.Repo, approvalOptional bool) {
 		}
 		found := false
 		for _, d := range r.Deploys {
-			if d.Branch == p.BaseBranch {
+			if d.Branch == p.BaseBranch || d.Branch == "*" {
 				found = true
 				in.Deploy = d.State
 				if !d.Status.Fresh() {

@@ -18,7 +18,8 @@ type Span struct {
 
 // Limits is the line with how much of each AI subscription is used, or nothing.
 // Windows that have started again since they were read are left out. When width is
-// short the age goes first, then all but the fullest window of each account.
+// short all but the fullest window of each account go first, then the reset times.
+// The age of old numbers always stays.
 func Limits(all []model.AILimits, now time.Time, width int) []Span {
 	var live []model.AILimits
 	for _, l := range all {
@@ -59,7 +60,7 @@ func limitSpans(all []model.AILimits, now time.Time, detail int) []Span {
 		}
 		out = append(out, Span{sep + Sanitize(l.Name), Dim})
 		ws := l.Windows
-		if detail == 0 {
+		if detail < 2 {
 			top := ws[0]
 			for _, w := range ws {
 				if w.Used > top.Used {
@@ -72,7 +73,7 @@ func limitSpans(all []model.AILimits, now time.Time, detail int) []Span {
 			s := Span{fmt.Sprintf(" %s %d%%", WindowName(w.Minutes), int(w.Used)), Dim}
 			if w.Used >= 80 {
 				s.Tone = Warn
-				if !w.Reset.IsZero() {
+				if !w.Reset.IsZero() && detail > 0 {
 					s.Text += " until " + clock(w.Reset, now)
 				}
 			}
@@ -81,7 +82,7 @@ func limitSpans(all []model.AILimits, now time.Time, detail int) []Span {
 			}
 			out = append(out, s)
 		}
-		if detail == 2 && now.Sub(l.UpdatedAt) >= time.Hour {
+		if now.Sub(l.UpdatedAt) >= time.Hour {
 			out = append(out, Span{" (" + age(l.UpdatedAt, now) + " ago)", Dim})
 		}
 	}

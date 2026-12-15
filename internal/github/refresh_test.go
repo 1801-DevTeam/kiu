@@ -582,7 +582,7 @@ func TestDeployPerRepository(t *testing.T) {
 		t.Errorf("api: branch %q, deploys %v", api.DeployBranch, got)
 	}
 	web := repo(t, s, "acme/web")
-	if !web.DeployOwn || len(web.Deploys) == 0 || web.Deploys[len(web.Deploys)-1].Branch != "*" {
+	if !web.DeployOwn || len(web.Deploys) != 1 || web.Deploys[0].Branch != "*" {
 		t.Errorf("web: %+v", web.Deploys)
 	}
 }
@@ -598,5 +598,20 @@ func TestRunTitle(t *testing.T) {
 	}
 	if got := runTitle(runJSON{Title: "Plain commit"}); got != "Plain commit" {
 		t.Errorf("plain: %q", got)
+	}
+}
+
+// The deploy of any branch or tag holds the pull requests into every branch.
+func TestDeployOfAnyBranchHoldsPullRequests(t *testing.T) {
+	for state, ready := range map[approval.Deploy]bool{approval.DeployFailed: false, approval.DeployGreen: true} {
+		fresh := model.Status{LastGood: now}
+		r := model.Repo{DefaultBranch: "main", DeployBranch: "*", PRStatus: fresh,
+			Deploys: []model.Deploy{{Branch: "*", State: state, Status: fresh}},
+			PullRequests: []model.PullRequest{{BaseBranch: "main", Checks: approval.ChecksGreen, Approval: approval.Approved,
+				Mergeable: "MERGEABLE", MergeState: "CLEAN"}}}
+		evaluateReady(&r, false)
+		if p := r.PullRequests[0]; p.Ready != ready {
+			t.Errorf("%s: ready %v, because %v", state, p.Ready, p.NotReadyBecause)
+		}
 	}
 }

@@ -33,6 +33,7 @@ type Deps struct {
 	// Interval is the delay after a refresh before the next one.
 	Interval func() time.Duration
 	Agents   func(now time.Time) ([]model.Agent, model.Hooks, string) // sessions, hooks, error
+	Limits   func() []model.AILimits                                  // nil: not shown
 	Now      func() time.Time
 	// OpenURL opens a GitHub page, Focus the terminal of an agent process.
 	OpenURL func(url string) error
@@ -84,6 +85,8 @@ type Model struct {
 	agents        []model.Agent
 	agentsErr     string
 	hooks         model.Hooks
+	limits        []model.AILimits
+	limitsAt      time.Time // when they were last read
 
 	boxes     []box
 	focus     int
@@ -117,7 +120,15 @@ func New(ctx context.Context, d Deps, view string) *Model {
 	}}
 	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
 	m.agents, m.hooks, m.agentsErr = d.Agents(d.Now())
+	m.readLimits()
 	return m
+}
+
+// readLimits reads the AI limits, at most every 30 seconds.
+func (m *Model) readLimits() {
+	if now := m.d.Now(); m.d.Limits != nil && now.Sub(m.limitsAt) >= 30*time.Second {
+		m.limits, m.limitsAt = m.d.Limits(), now
+	}
 }
 
 // Init starts the first refresh and the 2-second tick.
@@ -154,6 +165,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		before := m.agents
 		m.agents, m.hooks, m.agentsErr = m.d.Agents(m.d.Now())
+		m.readLimits()
 		cmds := []tea.Cmd{tick(), m.notify(before)}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
@@ -399,8 +411,15 @@ func (m *Model) View() string {
 		}
 	}
 
-	// Fixed parts: header, notices (at most 2 lines), help.
+	// Fixed parts: header, AI limits, notices (at most 2 lines), help.
 	top := []string{m.header(s, now, w)}
+	if ai := output.Limits(m.limits, now, w); len(ai) > 0 {
+		line := ""
+		for _, sp := range ai {
+			line += lipgloss.NewStyle().Foreground(toneColor[sp.Tone]).Bold(sp.Tone != output.Dim).Render(sp.Text)
+		}
+		top = append(top, ansi.Truncate(line, w, "…"))
+	}
 	for i, n := range notices {
 		if i == 2 {
 			break
@@ -624,7 +643,7 @@ func (m *Model) helpLine(w int) string {
 		"↑ ↓ j k    move · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
 		"o          options: what to watch, approvals, notifications, refresh",
 		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
-		"release / deploy shows the last run of deploy_workflow on main; set it in the options",
+		"release / deploy shows the last run of the workflow that deploys; set it in the options",
 	}
 	for i := range full {
 		full[i] = dim.Render(ansi.Truncate(full[i], w, "…"))

@@ -50,11 +50,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	if len(args) > 0 && args[0] == "hook" {
 		return hook(args[1:], stdin, stderr, time.Now())
 	}
+	if len(args) > 0 && args[0] == "statusline" {
+		return statusline(stdin, stdout, stderr, time.Now())
+	}
 	fs := flag.NewFlagSet("kiu", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci] [--once | --json] [--config file]\n"+
 			"       kiu hook claude|codex\n"+
+			"       kiu statusline               (the status line of Claude Code; records its limits)\n"+
 			"       kiu hook install [--print]   (connects Claude Code and Codex; asks first)\n\n"+
 			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
 			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
@@ -136,6 +140,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	}
 	snap.Agents, snap.Hooks, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
 
+	if cfg.AILimits {
+		snap.AILimits = readLimits()
+	}
+
 	if *asJSON {
 		err = output.JSON(stdout, snap)
 	} else {
@@ -206,6 +214,10 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 	if cfg.Notifications {
 		notify = desktop.Notify
 	}
+	limits := readLimits
+	if !cfg.AILimits {
+		limits = nil
+	}
 	file := &configFile{target{path: path}}
 	var p *tea.Program
 	m := screen.New(ctx, screen.Deps{
@@ -222,6 +234,7 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 		},
 		Interval:   fetcher.Interval,
 		Agents:     func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
+		Limits:     limits,
 		Now:        time.Now,
 		OpenURL:    desktop.OpenURL,
 		Focus:      desktop.Focus,
@@ -312,6 +325,65 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.H
 	return out, model.HooksSeen, ""
 }
 
+// readLimits returns the AI limits known on this machine. They are an extra: what
+// cannot be read is left out.
+func readLimits() []model.AILimits {
+	var out []model.AILimits
+	if dir, err := agents.LimitsDir(); err == nil {
+		if store, err := agents.Open(dir, false); err == nil {
+			out, _ = store.Limits()
+			store.Close()
+		}
+	}
+	if home, err := agentDir("CODEX_HOME", ".codex"); err == nil {
+		out = append(out, agents.CodexLimits(home)...)
+	}
+	return out
+}
+
+// statusline is a status line for Claude Code, which gives it the limits of the
+// subscription: kiu records them and prints one line. It always exits 0.
+func statusline(stdin io.Reader, stdout, stderr io.Writer, now time.Time) int {
+	data, err := io.ReadAll(io.LimitReader(stdin, maxHookInput))
+	if err != nil {
+		return 0
+	}
+	name, windows, ok := agents.ParseClaudeStatus(data)
+	if !ok {
+		fmt.Fprintln(stderr, "kiu statusline: run by Claude Code, not by hand; see the README")
+		return 0
+	}
+	line := name
+	for _, w := range windows {
+		line += fmt.Sprintf(" · %s %d%%", output.WindowName(w.Minutes), int(w.Used))
+	}
+	fmt.Fprintln(stdout, output.Sanitize(strings.TrimPrefix(line, " · ")))
+	if len(windows) == 0 {
+		return 0
+	}
+	if err := recordLimits(windows, now); err != nil {
+		fmt.Fprintln(stderr, "kiu statusline:", output.Sanitize(err.Error()))
+	}
+	return 0
+}
+
+func recordLimits(windows []model.AIWindow, now time.Time) error {
+	home, err := agentDir("CLAUDE_CONFIG_DIR", ".claude")
+	if err != nil {
+		return err
+	}
+	dir, err := agents.LimitsDir()
+	if err != nil {
+		return err
+	}
+	store, err := agents.Open(dir, true)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.SaveLimits(home, windows, now)
+}
+
 // hook records one agent event. It always exits 0 and prints nothing on stdout,
 // so it can never change what the agent does; problems go to stderr.
 func hook(args []string, stdin io.Reader, stderr io.Writer, now time.Time) int {
@@ -372,20 +444,21 @@ func hookSettings(bin string) string {
 		}
 		return `[{ ` + m + `"hooks": [{ "type": "command", "command": ` + string(cmd) + ` }] }]`
 	}
-	hooks := func(agent string, events []string) string {
+	line, _ := json.Marshal(shellQuote(bin) + " statusline")
+	hooks := func(agent string, events []string, more string) string {
 		var lines []string
 		for _, e := range events {
 			lines = append(lines, fmt.Sprintf("    %-21s %s", `"`+e+`":`, group(agent, e == "PermissionRequest")))
 		}
-		return "{\n  \"hooks\": {\n" + strings.Join(lines, ",\n") + "\n  }\n}\n"
+		return "{\n  \"hooks\": {\n" + strings.Join(lines, ",\n") + "\n  }" + more + "\n}\n"
 	}
 	notify, _ := json.Marshal([]string{bin, "hook", "codex"})
 	return "# Claude Code: merge into ~/.claude/settings.json\n" +
-		hooks("claude", claudeEvents) +
+		hooks("claude", claudeEvents, ",\n  \"statusLine\": { \"type\": \"command\", \"command\": "+string(line)+" }") +
 		"\n# Codex: add to ~/.codex/config.toml (finished turns)\n" +
 		"notify = " + string(notify) + "\n" +
 		"\n# Codex: merge into ~/.codex/hooks.json, then approve the hooks in Codex with /hooks\n" +
-		hooks("codex", codexEvents) +
+		hooks("codex", codexEvents, "") +
 		"\n# kiu only records the state of each session; it never answers for you.\n"
 }
 

@@ -26,6 +26,7 @@ func (noGH) Run(context.Context, string, []string, []string) ([]byte, []byte, er
 
 func TestRunExitCodes(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	cfg := filepath.Join(t.TempDir(), "none.toml")
 	cases := []struct {
 		args   []string
@@ -61,6 +62,7 @@ func hookRun(t *testing.T, args []string, stdin string) string {
 func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("HOME", t.TempDir())
 	hookRun(t, []string{"claude"}, `{"session_id":"abc","cwd":"/work/api-server","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf x"}}`)
 	hookRun(t, []string{"codex", `{"type":"agent-turn-complete","thread-id":"t1","cwd":"/work/web-app","last-assistant-message":"hello"}`}, "")
 
@@ -98,6 +100,7 @@ func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
 func TestHookIgnoresBadInput(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("HOME", t.TempDir())
 	hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"PreToolUse"}`)
 	hookRun(t, []string{"claude"}, "not json")
 	hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop","x":"`+strings.Repeat("a", maxHookInput)+`"}`)
@@ -113,6 +116,7 @@ func TestHookIgnoresBadInput(t *testing.T) {
 func TestHookReportsUnsafeDirectoryButExitsZero(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "with\nnewline")
 	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("HOME", t.TempDir())
 	os.MkdirAll(filepath.Join(state, "kiu", "agents"), 0o777)
 	os.Chmod(filepath.Join(state, "kiu", "agents"), 0o777)
 	msg := hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop"}`)

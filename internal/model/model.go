@@ -27,11 +27,26 @@ type Snapshot struct {
 	Hooks       Hooks     `json:"-"`
 	GitHubError string    `json:"github_error,omitempty"` // gh missing or logged out
 	// Partial marks a snapshot shown while Actions and deploys are still read.
-	Partial   bool      `json:"-"`
-	RateLimit RateLimit `json:"rate_limit"`
-	Owners    []Owner   `json:"owners"`
-	Repos     []Repo    `json:"repos"`
-	Runners   []Runners `json:"runners"`
+	Partial   bool       `json:"-"`
+	RateLimit RateLimit  `json:"rate_limit"`
+	Owners    []Owner    `json:"owners"`
+	Repos     []Repo     `json:"repos"`
+	Runners   []Runners  `json:"runners"`
+	AILimits  []AILimits `json:"ai_limits,omitempty"`
+}
+
+// AILimits is how much of an AI subscription is used, as its agent last said.
+type AILimits struct {
+	Name      string     `json:"name"` // "Claude", "Codex work"
+	Windows   []AIWindow `json:"windows"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// AIWindow is one limit, such as five hours or a week.
+type AIWindow struct {
+	Minutes int       `json:"window_minutes"`
+	Used    float64   `json:"used_percent"`
+	Reset   time.Time `json:"resets_at,omitzero"`
 }
 
 // Hooks tells whether the agents are connected to kiu.
@@ -92,6 +107,9 @@ type Repo struct {
 	Runs            []Run         `json:"runs"`
 	MayBeIncomplete bool          `json:"may_be_incomplete,omitempty"`
 	Deploys         []Deploy      `json:"deploys"`
+	DeployWorkflow  string        `json:"deploy_workflow,omitempty"`
+	DeployBranch    string        `json:"deploy_branch,omitempty"` // the branch whose deploy is shown; "*": any branch or tag
+	DeployOwn       bool          `json:"-"`                       // has its own entry in deploy_repos
 }
 
 // PullRequest is an open pull request and its evaluated state.
@@ -126,6 +144,8 @@ type Run struct {
 // Deploy is the latest deploy run of one branch.
 type Deploy struct {
 	Branch    string          `json:"branch"`
+	Ref       string          `json:"ref,omitempty"`   // the branch or tag of the run
+	Title     string          `json:"title,omitempty"` // what was deployed: the commit or pull request title
 	State     approval.Deploy `json:"state"`
 	Status    Status          `json:"status"`
 	UpdatedAt time.Time       `json:"updated_at,omitzero"`

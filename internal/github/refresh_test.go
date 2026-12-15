@@ -562,3 +562,41 @@ func TestRunnersOffMakesNoCall(t *testing.T) {
 		t.Errorf("runners = %+v", s.Runners)
 	}
 }
+
+// A repository with its own entry: its workflow, its branch, and no hold on the
+// pull requests into the branches that deploy nothing.
+func TestDeployPerRepository(t *testing.T) {
+	routes := baseRoutes()
+	routes["repos/acme/web/actions/workflows/ship.yml/runs?per_page=1"] = "not_found.http"
+	f, _ := newFetcher(t, routes, func(c *config.Config) {
+		c.DeployRepos = []string{"acme/api: deploy.yml@release", "acme/web: ship.yml@*"}
+		c.ActiveDays = 1
+	})
+	s := f.Refresh(context.Background())
+	api := repo(t, s, "acme/api")
+	got := map[string]approval.Deploy{}
+	for _, d := range api.Deploys {
+		got[d.Branch] = d.State
+	}
+	if api.DeployBranch != "release" || got["release"] != approval.DeployFailed || got["main"] != approval.DeployNotConfigured {
+		t.Errorf("api: branch %q, deploys %v", api.DeployBranch, got)
+	}
+	web := repo(t, s, "acme/web")
+	if !web.DeployOwn || len(web.Deploys) == 0 || web.Deploys[len(web.Deploys)-1].Branch != "*" {
+		t.Errorf("web: %+v", web.Deploys)
+	}
+}
+
+func TestRunTitle(t *testing.T) {
+	merge := "Merge pull request #12 from acme/fix"
+	for msg, want := range map[string]string{merge + "\n\nFix the form\n\nmore": "Fix the form (#12)", merge: merge, "": merge} {
+		r := runJSON{Title: merge}
+		r.HeadCommit.Message = msg
+		if got := runTitle(r); got != want {
+			t.Errorf("%q: %q, want %q", msg, got, want)
+		}
+	}
+	if got := runTitle(runJSON{Title: "Plain commit"}); got != "Plain commit" {
+		t.Errorf("plain: %q", got)
+	}
+}

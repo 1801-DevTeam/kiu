@@ -302,3 +302,31 @@ func TestInstalledHooks(t *testing.T) {
 		t.Errorf("after the install: %d %q", h, msg)
 	}
 }
+
+// The status line is added only where there is none, and records the limits.
+func TestStatusLine(t *testing.T) {
+	claude, _ := tempHome(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	put(t, claude, userSettings)
+	install(t, "y\n")
+	var v struct {
+		StatusLine struct{ Type, Command string }
+	}
+	if err := json.Unmarshal([]byte(get(t, claude)), &v); err != nil || v.StatusLine.Type != "command" || !strings.HasSuffix(v.StatusLine.Command, " statusline") {
+		t.Errorf("%+v %v", v, err)
+	}
+	mine := `{"statusLine": {"type": "command", "command": "mine.sh"}}`
+	put(t, claude, mine)
+	if _, out := install(t, "y\n"); !strings.Contains(out, "your own status line") || !strings.Contains(get(t, claude), "mine.sh") || strings.Contains(get(t, claude), " statusline") {
+		t.Errorf("own status line touched:\n%s\n%s", out, get(t, claude))
+	}
+
+	var stdout, stderr bytes.Buffer
+	in := `{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":30,"resets_at":4000000000}}}`
+	if code := run([]string{"statusline"}, strings.NewReader(in), &stdout, &stderr, noGH{}); code != 0 || stdout.String() != "Opus · week 30%\n" || stderr.Len() != 0 {
+		t.Errorf("code %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+	if l := readLimits(); len(l) != 1 || l[0].Name != "Claude" || l[0].Windows[0].Used != 30 {
+		t.Errorf("recorded %+v", l)
+	}
+}

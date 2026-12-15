@@ -125,3 +125,23 @@ func TestRunnersOff(t *testing.T) {
 		t.Errorf("want an error naming runners, got %v", err)
 	}
 }
+
+func TestDeployPerRepository(t *testing.T) {
+	c, err := Parse(`deploy_workflow = "deploy.yml"
+deploy_repos = ["Acme/site: auto.yml", "acme/app:deploy.yml@internal/1801", "acme/tool: release.yml@*"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for repo, want := range map[string][2]string{"acme/site": {"auto.yml", ""}, "acme/app": {"deploy.yml", "internal/1801"},
+		"acme/tool": {"release.yml", "*"}, "acme/other": {"deploy.yml", ""}} {
+		file, branch, own := c.Deploy(repo)
+		if file != want[0] || branch != want[1] || own != (repo != "acme/other") {
+			t.Errorf("%s: %q %q %v", repo, file, branch, own)
+		}
+	}
+	for _, bad := range []string{"acme/a", "a: d.yml", "acme/a: d.sh", "acme/a: d.yml@", "acme/a: d.yml@x y", `acme/a: d.yml", "ACME/a: e.yml`} {
+		if _, err := Parse(`deploy_repos = ["` + bad + `"]`); err == nil || !strings.Contains(err.Error(), "deploy_repos") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}

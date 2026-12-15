@@ -31,6 +31,7 @@ type target struct {
 	events             []string
 	old, new           []byte // old is nil when the file does not exist yet
 	added, present     []string
+	note               string // what kiu leaves to the user
 }
 
 // hookInstall adds the missing kiu hooks to the Claude Code and Codex settings
@@ -96,6 +97,9 @@ func installHooks(bin string, stdin io.Reader, stdout io.Writer, now time.Time) 
 		}
 		for _, a := range t.added {
 			fmt.Fprintln(stdout, "  + add            "+output.Sanitize(a))
+		}
+		if t.note != "" {
+			fmt.Fprintln(stdout, "    note: "+t.note)
 		}
 		fmt.Fprintln(stdout)
 		if len(t.added) > 0 {
@@ -177,7 +181,32 @@ func (t *target) plan(bin string) error {
 		t.old = data
 	}
 	t.new, t.added, t.present, err = addHooks(data, t.agent, bin, t.events)
-	return err
+	if err != nil || t.agent != "claude" {
+		return err
+	}
+	return t.planStatusLine(shellQuote(bin) + " statusline")
+}
+
+// planStatusLine adds the status line that records the limits, unless the user
+// has one: there can be only one, and theirs stays.
+func (t *target) planStatusLine(command string) error {
+	root, err := members(t.new, 0, len(t.new))
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(root, func(m member) bool { return m.key == "statusLine" })
+	if i < 0 {
+		t.new = insert(t.new, 0, len(t.new), root, "statusLine", map[string]any{"type": "command", "command": command})
+		t.added = append(t.added, "statusLine: "+command+" (model and limits, under the prompt)")
+		return nil
+	}
+	if strings.Contains(string(t.new[root[i].start:root[i].end]), "kiu statusline") {
+		t.present = append(t.present, "statusLine: "+command)
+		return nil
+	}
+	t.note = "you have your own status line, which stays. To see the Claude limits in kiu, pass its\n" +
+		"    input to \"kiu statusline\" too: the README shows how."
+	return nil
 }
 
 // write replaces the file atomically, after a backup when asked. It refuses when

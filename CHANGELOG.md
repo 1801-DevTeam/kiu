@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.0
+
+- **AI limits**: a line under the totals shows how much of your Claude and Codex
+  subscriptions is used, amber from 80% and red from 95%. Codex needs nothing; for Claude Code
+  run `kiu hook install` again, which adds the `kiu statusline` status line if you have none.
+  `ai_limits = false` hides it.
+- **Deploys per repository**: `deploy_repos` lists the repositories that deploy with another
+  workflow file or from another branch or tag. In the options: the new Deploys group.
+- **Deploy lines say what went out**: the commit or pull request title, and the branch or
+  version when it is not the default branch. `released` for programs, `deploying` while it
+  runs, and a reason for `never` and `missing`.
+
 ## v0.5.2
 
 - **Licences**: each release archive now has a `NOTICE` file with the licences of the

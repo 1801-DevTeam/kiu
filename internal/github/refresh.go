@@ -205,7 +205,7 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 		if len(r.PullRequests) == 0 && !runnersQueued {
 			queueRunners()
 		}
-		if len(r.PullRequests) > 0 || r.PushedAt.After(activeSince) {
+		if len(r.PullRequests) > 0 || r.DeployOwn || r.PushedAt.After(activeSince) {
 			jobs = append(jobs, func() { f.refreshActions(ctx, cy, r, now) })
 		} else {
 			// Inactive: its Actions and deploys are not watched.
@@ -416,6 +416,10 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 			}
 			r.PullRequests = append(r.PullRequests, pr)
 		}
+		r.DeployWorkflow, r.DeployBranch, r.DeployOwn = f.cfg.Deploy(r.FullName)
+		if r.DeployBranch == "" {
+			r.DeployBranch = r.DefaultBranch
+		}
 		// Actions and deploys start as "not refreshed" with the previous data;
 		// refreshActions replaces them when it runs.
 		if pr, ok := f.prevRepo(r.FullName); ok {
@@ -459,6 +463,9 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 	if r.DefaultBranch != "" {
 		branches = append(branches, r.DefaultBranch)
 	}
+	if r.DeployBranch != "" && !contains(branches, r.DeployBranch) {
+		branches = append(branches, r.DeployBranch)
+	}
 	for _, p := range r.PullRequests {
 		if p.BaseBranch != "" && !contains(branches, p.BaseBranch) {
 			branches = append(branches, p.BaseBranch)
@@ -466,7 +473,7 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 	}
 	// A run of the deploy workflow on any branch proves the repository has it.
 	for _, run := range page.WorkflowRuns {
-		if f.cfg.DeployWorkflow != "" && isWorkflow(run, f.cfg.DeployWorkflow) {
+		if r.DeployWorkflow != "" && isWorkflow(run, r.DeployWorkflow) {
 			f.mu.Lock()
 			delete(f.notConfigured, r.FullName)
 			f.mu.Unlock()
@@ -481,8 +488,9 @@ func (f *Fetcher) refreshActions(ctx context.Context, cy *cycle, r *model.Repo, 
 }
 
 func (f *Fetcher) deploy(ctx context.Context, cy *cycle, r *model.Repo, owner, name, branch string, page runsJSON, prev []model.Deploy, now time.Time) model.Deploy {
-	file := f.cfg.DeployWorkflow
-	if file == "" {
+	file := r.DeployWorkflow
+	// A repository that deploys from one other branch deploys nothing from the rest.
+	if file == "" || r.DeployBranch != r.DefaultBranch && branch != r.DeployBranch {
 		return model.Deploy{Branch: branch, State: approval.DeployNotConfigured, Status: model.Status{LastGood: now}}
 	}
 	if run, ok := latestDeploy(page, file, branch); ok {

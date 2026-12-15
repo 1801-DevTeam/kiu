@@ -145,6 +145,13 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 		}
 		head = strings.Join(lines, "\n")
 	}
+	if ai := Limits(s.AILimits, s.GeneratedAt, width); len(ai) > 0 {
+		line := Plain(ai)
+		if width > 0 {
+			line = ansi.Truncate(line, width, "…")
+		}
+		head += "\n" + line
+	}
 	b.WriteString(head + "\n")
 	rows := Rows(s, s.GeneratedAt)
 	sections, ok := Views[view]
@@ -591,29 +598,47 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		}
 	}
 
-	// Release / deploy: the latest run of the deploy workflow on each default
-	// branch. Without deploy_workflow there is nothing here and the section is
-	// left out.
+	// Release / deploy: the latest run of each repository's deploy workflow, on the
+	// branch it deploys from. With no workflow set the section is left out.
 	for _, r := range s.Repos {
 		for _, d := range r.Deploys {
-			if d.State == "not_configured" || (r.DefaultBranch != "" && d.Branch != r.DefaultBranch) {
+			shown := r.DeployBranch
+			if shown == "" {
+				shown = r.DefaultBranch
+			}
+			// A missing workflow matters only where the user said it is there.
+			if d.State == "not_configured" && !r.DeployOwn || shown != "" && d.Branch != shown {
 				continue
 			}
-			row := Row{Section: SecDeploys, Ref: short(r.FullName), Key: d.URL} // always the default branch: not repeated
+			row := Row{Section: SecDeploys, Ref: short(r.FullName), Title: Sanitize(d.Title), Key: d.URL}
+			if d.Ref != r.DefaultBranch { // the usual branch is not repeated
+				row.Where = Sanitize(d.Ref)
+			}
+			file := r.DeployWorkflow
 			if !d.UpdatedAt.IsZero() {
 				row.Age = age(d.UpdatedAt, now)
 			}
 			switch d.State {
 			case "green":
 				row.Status, row.Tone = "deployed", Good
+				if strings.Contains(strings.ToLower(file), "release") { // a program, not a site
+					row.Status = "released"
+				}
 			case "failed":
 				row.Status, row.Tone = "failed", Alert
 			case "running":
-				row.Status, row.Tone = "running", Running
+				row.Status, row.Tone = "deploying", Running
+				if strings.Contains(strings.ToLower(file), "release") {
+					row.Status = "releasing"
+				}
 			case "cancelled":
 				row.Status, row.Tone = "cancelled", Warn
 			case "none":
 				row.Status, row.Tone = "never", Dim
+				row.Title = strings.TrimSpace(file + " has never run on " + shown)
+			case "not_configured":
+				row.Status, row.Tone = "missing", Warn
+				row.Title = "no " + file + " here: check deploy_repos in the options"
 			default:
 				row.Status, row.Tone = "unknown", Dim
 			}

@@ -4,7 +4,9 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.3.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
+![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
+
+**Status:** v0.4.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -16,7 +18,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
   `net/url` and `net/netip` are allowed.
 - **GitHub is read through your [GitHub CLI](https://cli.github.com)**, with your
   existing `gh` login: read-only `gh api` calls for pull requests, reviews, checks,
-  Actions runs and runners. `kiu` never writes to GitHub and never reads your token.
+  Actions runs and runners. Pages open in your browser only when you press `enter`. `kiu` never writes to GitHub and never reads your token.
 - **What it keeps on disk**, all in your home directory: the optional config file
   (`~/.config/kiu/config.toml`) and the agent session states written by the hooks
   (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)). The only free
@@ -93,9 +95,15 @@ unless one appears or disappears (Runners, Release / deploy) or an error is show
 | `q`, `ctrl+c` | quit |
 | `r` | refresh now |
 | `tab`, `shift+tab` | next / previous box |
-| `↑ ↓`, `j k`, `PgUp PgDn`, `g G` | scroll the focused box |
+| `↑ ↓`, `j k`, `PgUp PgDn`, `g G` | move in the focused box |
+| `enter` | open the selected line |
 | `/` | filter every box (`enter` keeps it, `esc` clears it) |
 | `?` | full help |
+
+`enter` on a pull request, a job or a deploy opens its GitHub page in the browser. On an
+agent it brings its terminal to the front: an iTerm2 or Terminal tab on macOS (the first
+time, macOS asks whether kiu may control the terminal), or a pane of the same tmux. With
+other terminals kiu tells you where the session runs.
 
 Optional configuration: `$XDG_CONFIG_HOME/kiu/config.toml` (default
 `~/.config/kiu/config.toml`):
@@ -111,6 +119,7 @@ request_budget = 60              # REST calls per refresh, minimum 3
 active_days = 3                  # repositories pushed within this window get Actions data
 repo_limit = 30                  # most recently pushed repositories per owner
 stale_hours = 12                 # agent sessions idle this long are marked stale
+notifications = false            # true: desktop notification when an agent asks for permission
 require_approval = true          # false: a pull request can be ready without an approval
 
 # Optional: let a comment count as approval for the current head commit.
@@ -197,11 +206,43 @@ the same tool run in parallel, the end of one clears the wait of the other.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
-id, the name you gave the session, the working directory, the state (needs permission,
+id, the name you gave the session, the working directory, the process number, the state (needs permission,
 working, turn finished), the tool name of a permission request, and the time. The name is
 the only free text: it is cut to 100 characters and stripped of control characters.
 Prompts, messages, tool input and transcripts are never stored. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
+
+**Notifications.** With `notifications = true` the live screen shows a desktop notification
+when an agent starts waiting for your permission: the session name and the tool, nothing
+else. kiu must be running, in any tab. It uses `osascript` on macOS and `notify-send` on
+Linux; on macOS they appear under "Script Editor", which must be allowed to notify.
+
+**Disconnected sessions.** At each prompt the hook also stores the process number of the
+agent. When that process no longer runs and the agent never said goodbye (terminal closed,
+crash), the line reads `— disconnected`, no longer counts as waiting, and goes away an hour
+after its last event. Agents running in a container or on another machine are not supported.
+
+### Hook compatibility
+
+| Event | What kiu does with it | Claude Code | Codex |
+|-------|-----------------------|-------------|-------|
+| `UserPromptSubmit` | working; session name and process | 1.0.54 or later | yes, without the name |
+| `PermissionRequest` | waiting, with the tool | 2.0.45 or later | yes |
+| `Notification` (`permission_prompt`) | waiting, without the tool | yes | no such event |
+| `PostToolUse` | the approved tool has run: working | yes | yes |
+| `PostToolUseFailure` | the same, for a tool that failed | yes | not used |
+| `Stop` | finished, your turn | yes | yes |
+| `SessionEnd` | removed from the list | 1.0.85 or later | yes |
+
+The version numbers come from Claude Code's changelog. What has been tried for real:
+
+- **Claude Code 2.1.347** on macOS: prompt, finished turn, session name, process.
+- **Codex 0.177.4**: kiu follows its documented hook format, but a complete session has not
+  been tried yet. Reports are welcome.
+- **Linux**: automated tests only.
+
+kiu ignores events and fields it does not know, so a newer agent cannot break it: at worst
+a state is missing. A hook that fails never stops the agent.
 
 ## Manual install
 
@@ -210,7 +251,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.3.0
+v=v0.4.0
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

@@ -298,6 +298,14 @@ func TestAgentRows(t *testing.T) {
 	}
 }
 
+func TestDisconnectedAgent(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, Agents: []model.Agent{
+		{Agent: "claude", ID: "aaaa", Project: "api", State: "needs_permission", Disconnected: true, UpdatedAt: now}}}
+	if row := Rows(s, now)[0]; row.Title != "— disconnected" || Summarise(s).Waiting != 0 {
+		t.Errorf("%+v, waiting %d", row, Summarise(s).Waiting)
+	}
+}
+
 func TestAgentsInEveryView(t *testing.T) {
 	for _, v := range ViewNames {
 		if !slices.Contains(Views[v], SecAgents) {

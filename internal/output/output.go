@@ -71,6 +71,7 @@ type Row struct {
 	Reason  string
 	Age     string
 	ID      string // short session id, added to Ref when names look the same
+	Key     string // what Enter opens: a GitHub address, or the session id of an agent
 	Where   string // "Claude · folder", for a session that has a name
 }
 
@@ -97,7 +98,7 @@ func Summarise(s model.Snapshot) Summary {
 		}
 	}
 	for _, a := range s.Agents {
-		if !a.Stale && a.State == "needs_permission" {
+		if !a.Stale && !a.Disconnected && a.State == "needs_permission" {
 			sum.Waiting++
 		}
 	}
@@ -504,7 +505,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 				continue
 			}
 			row := Row{Section: SecPRs, Ref: fmt.Sprintf("%s#%d", short(p.Repo), p.Number),
-				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now)}
+				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now), Key: p.URL}
 			switch {
 			case s.Partial:
 				row.Status, row.Tone = "checking", Dim
@@ -520,7 +521,8 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		}
 		if count > 0 {
 			bot := Row{Section: SecPRs, Status: "updates", Tone: Dim, Ref: repo,
-				Title: fmt.Sprintf("%d Dependabot update%s", count, plural(count))}
+				Title: fmt.Sprintf("%d Dependabot update%s", count, plural(count)),
+				Key:   "https://github.com/" + r.FullName + "/pulls/app%2Fdependabot"}
 			if ready > 0 && !s.Partial {
 				bot.Reason = fmt.Sprintf("%d ready", ready)
 			}
@@ -545,7 +547,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		}
 		for _, run := range r.Runs {
 			row := Row{Section: SecActions, Status: "running", Tone: Running, Ref: repo,
-				Title: Sanitize(run.Workflow) + " · " + Sanitize(run.Branch), Age: age(run.StartedAt, now)}
+				Title: Sanitize(run.Workflow) + " · " + Sanitize(run.Branch), Age: age(run.StartedAt, now), Key: run.URL}
 			if run.Status != "in_progress" {
 				row.Status, row.Tone = Sanitize(strings.ReplaceAll(run.Status, "_", " ")), Dim
 			}
@@ -597,7 +599,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			if d.State == "not_configured" || (r.DefaultBranch != "" && d.Branch != r.DefaultBranch) {
 				continue
 			}
-			row := Row{Section: SecDeploys, Ref: short(r.FullName)} // always the default branch: not repeated
+			row := Row{Section: SecDeploys, Ref: short(r.FullName), Key: d.URL} // always the default branch: not repeated
 			if !d.UpdatedAt.IsZero() {
 				row.Age = age(d.UpdatedAt, now)
 			}
@@ -748,7 +750,7 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 		if same[name] > 1 && id != "" { // same name, or several sessions in one folder
 			name += idMark(id)
 		}
-		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now), ID: id, Where: where}
+		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now), ID: id, Key: a.ID, Where: where}
 		switch a.State {
 		case "needs_permission":
 			row.Title, row.Tone = "— waiting for your approval", Alert
@@ -760,7 +762,9 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 		default:
 			row.Title, row.Tone = "— working", Running
 		}
-		if a.Stale {
+		if a.Disconnected {
+			row.Title, row.Tone = "— disconnected", Dim
+		} else if a.Stale {
 			row.Title, row.Tone = row.Title+" (no recent activity)", Dim
 		}
 		out = append(out, row)

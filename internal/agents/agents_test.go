@@ -500,3 +500,30 @@ func TestCleanTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestPIDComesFromThePrompt(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "kiu", "agents"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Now()
+	for _, step := range []struct {
+		ev   Event
+		want int
+	}{
+		{Event{State: Working, Prompt: true, PID: 42}, 42},
+		{Event{State: NeedsPermission, Tool: "Bash"}, 42},
+		{Event{State: TurnFinished}, 42},
+		{Event{State: Working, Prompt: true}, 0}, // resumed elsewhere and not found: the old one is wrong
+	} {
+		step.ev.Agent, step.ev.SessionID = "claude", "x"
+		if err := s.Apply(step.ev, at); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.List(at, time.Hour)
+		if err != nil || len(list) != 1 || list[0].PID != step.want {
+			t.Errorf("%+v: %+v %v, want pid %d", step.ev, list, err, step.want)
+		}
+	}
+}

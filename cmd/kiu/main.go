@@ -18,6 +18,7 @@ import (
 
 	"github.com/1801-DevTeam/kiucli/internal/agents"
 	"github.com/1801-DevTeam/kiucli/internal/config"
+	"github.com/1801-DevTeam/kiucli/internal/desktop"
 	"github.com/1801-DevTeam/kiucli/internal/gh"
 	"github.com/1801-DevTeam/kiucli/internal/github"
 	"github.com/1801-DevTeam/kiucli/internal/model"
@@ -177,6 +178,10 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 	defer cancel()
 	fetcher := github.NewFetcher(client, cfg, nil)
 	checked := false
+	var notify func(title, text string) error
+	if cfg.Notifications {
+		notify = desktop.Notify
+	}
 	var p *tea.Program
 	m := screen.New(ctx, screen.Deps{
 		// Runs in the background, one refresh at a time.
@@ -193,6 +198,9 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 		Interval: fetcher.Interval,
 		Agents:   func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
 		Now:      time.Now,
+		OpenURL:  desktop.OpenURL,
+		Focus:    desktop.Focus,
+		Notify:   notify,
 		Send:     func(msg tea.Msg) { p.Send(msg) },
 	}, view)
 	p = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
@@ -210,6 +218,10 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 	}
 	return 0
 }
+
+// goneFor is how long after its last event a session that ended without saying so
+// stays in the list, as disconnected.
+const goneFor = time.Hour
 
 // readAgents lists the recorded agent sessions. A missing directory means none.
 func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.Hooks, string) {
@@ -231,12 +243,17 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.H
 		return out, model.HooksSeen, err.Error()
 	}
 	for _, s := range list {
+		gone := s.PID > 0 && !desktop.Alive(s.PID)
+		if gone && now.Sub(s.UpdatedAt) > goneFor {
+			continue
+		}
 		project := ""
 		if s.CWD != "" {
 			project = filepath.Base(s.CWD)
 		}
 		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Title: s.Title, Project: project, State: string(s.State),
-			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale})
+			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale,
+			PID: s.PID, Disconnected: gone})
 	}
 	return out, model.HooksSeen, ""
 }
@@ -286,6 +303,9 @@ func recordHook(args []string, stdin io.Reader, now time.Time) error {
 		return err
 	}
 	defer store.Close()
+	if ev.Prompt {
+		ev.PID = desktop.AgentPID()
+	}
 	return store.Apply(ev, now)
 }
 

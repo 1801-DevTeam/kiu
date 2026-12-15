@@ -30,6 +30,7 @@ type Session struct {
 	State     State     `json:"state"`
 	Tool      string    `json:"tool,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	PID       int       `json:"pid,omitempty"` // the agent process at the last prompt, 0 when unknown
 	Stale     bool      `json:"-"`
 }
 
@@ -133,9 +134,12 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 	if ev.Remove {
 		return s.remove(n)
 	}
+	cur, err := s.read(n) // nothing recorded yet: an empty session
 	if !ev.HasTitle {
-		cur, err := s.read(n) // nothing recorded yet: an empty session
 		ev.Title = cur.Title
+	}
+	if !ev.Prompt {
+		ev.PID = cur.PID
 		waiting := err == nil && cur.State == NeedsPermission && cur.Tool != ""
 		switch {
 		case ev.ToolDone:
@@ -150,7 +154,7 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 		}
 	}
 	data, err := json.Marshal(Session{Agent: ev.Agent, ID: strings.TrimSuffix(n, fileExt), CWD: ev.CWD, Title: ev.Title,
-		State: ev.State, Tool: ev.Tool, UpdatedAt: now.UTC()})
+		State: ev.State, Tool: ev.Tool, PID: ev.PID, UpdatedAt: now.UTC()})
 	if err != nil {
 		return err
 	}

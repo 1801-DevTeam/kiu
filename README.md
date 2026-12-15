@@ -84,7 +84,8 @@ or stale items. Colours read on dark and light backgrounds; `NO_COLOR=1` turns t
 
 GitHub is read every `refresh_seconds` in the background (at most 4 `gh` processes at
 once). The first time the screen fills in as the data arrives; later refreshes keep the last
-complete data until the new one is ready, and the boxes keep their size. Agents are re-read every 2 seconds.
+complete data until the new one is ready, and the boxes keep their size
+unless one appears or disappears (Runners, Release / deploy) or an error is shown. Agents are re-read every 2 seconds.
 
 | Key | Action |
 |-----|--------|

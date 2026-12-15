@@ -2,8 +2,9 @@
 
 ## v0.2.2
 
-- **The screen stays still**: boxes have a fixed share of the height, whatever they hold,
-  and a refresh keeps the last complete data on screen until the new one is ready.
+- **The screen stays still**: boxes have a fixed share of the height, whatever they hold
+  (only an error line, or the Runners and Release / deploy boxes coming and going, can move
+  them), and a refresh keeps the last complete data on screen until the new one is ready.
 - **Agents are listed by name**, so each one keeps its place. Those waiting for you are
   still counted in the header and shown in red.
 

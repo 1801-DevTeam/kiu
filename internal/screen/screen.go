@@ -4,6 +4,7 @@ package screen
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type box struct {
 	title    string
 	sections []string
 	accent   lipgloss.AdaptiveColor
+	weight   int // share of the screen height
 	offset   int
 }
 
@@ -86,12 +88,12 @@ func New(ctx context.Context, d Deps, view string) *Model {
 		view = "all"
 	}
 	m := &Model{d: d, ctx: ctx, view: view, boxes: []box{
-		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple},
-		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood},
-		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning},
-		{title: "Actions", sections: []string{output.SecActions}, accent: colOrange},
-		{title: "Runners", sections: []string{output.SecRunners}, accent: colTeal},
-		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink},
+		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple, weight: 2},
+		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood, weight: 2},
+		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning, weight: 3},
+		{title: "Actions", sections: []string{output.SecActions}, accent: colOrange, weight: 2},
+		{title: "Runners", sections: []string{output.SecRunners}, accent: colTeal, weight: 1},
+		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink, weight: 1},
 	}}
 	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
 	m.agents, m.hooks, m.agentsErr = d.Agents(d.Now())
@@ -261,7 +263,11 @@ func (m *Model) View() string {
 	}
 
 	s := m.snap
-	if m.partial != nil {
+	// Nothing read yet, or the first refresh failed. No repositories after a good
+	// read is a complete answer, not loading.
+	loading := len(m.snap.Repos) == 0 &&
+		!slices.ContainsFunc(m.snap.Owners, func(o model.Owner) bool { return !o.Status.LastGood.IsZero() })
+	if m.partial != nil && loading { // later refreshes keep the complete data until the new one is
 		s = *m.partial
 	}
 	s.Agents, s.Hooks, s.AgentsError = m.agents, m.hooks, m.agentsErr
@@ -269,6 +275,13 @@ func (m *Model) View() string {
 	rows := output.Rows(s, now)
 	if m.refreshErr != "" {
 		rows = append([]output.Row{{Section: output.SecNotice, Tone: output.Alert, Title: output.Sanitize(m.refreshErr)}}, rows...)
+	}
+	filled := map[string]bool{} // before the filter, so that typing does not hide boxes
+	if loading {                // not known yet: keep their place
+		filled[output.SecRunners], filled[output.SecDeploys] = true, true
+	}
+	for _, r := range rows {
+		filled[r.Section] = true
 	}
 	if m.filter != "" {
 		f := strings.ToLower(m.filter)
@@ -319,7 +332,7 @@ func (m *Model) View() string {
 		return strings.Join(append(top[:1], ansi.Truncate("terminal too small", w, "…")), "\n")
 	}
 
-	layout := m.layout(w, content)
+	layout := m.layout(w, filled)
 	m.visible = m.visible[:0]
 	for _, line := range layout {
 		m.visible = append(m.visible, line...)
@@ -328,30 +341,15 @@ func (m *Model) View() string {
 		m.focus = m.visible[0]
 	}
 
-	heights := make([]int, len(layout))
-	need := 0
-	grow := 0
-	for i, line := range layout {
-		for _, bi := range line {
-			heights[i] = max(heights[i], len(content[bi])+2)
-		}
-		heights[i] = max(heights[i], minBox)
-		if heights[i] > heights[grow] {
-			grow = i
-		}
-		need += minBox
-	}
-	if need > bodyH {
+	if len(layout)*minBox > bodyH {
 		// Not every box fits even at its minimum: show the focused one, under
 		// the agents box when there is room for both, since agents stay in sight.
-		layout, heights = [][]int{{m.focus}}, []int{bodyH}
+		layout = [][]int{{m.focus}}
 		if m.focus != 0 && bodyH >= 2*minBox {
-			top := min(max(len(content[0])+2, minBox), bodyH-minBox)
-			layout, heights = [][]int{{0}, {m.focus}}, []int{top, bodyH - top}
+			layout = [][]int{{0}, {m.focus}}
 		}
-	} else {
-		fit(heights, bodyH, grow)
 	}
+	heights := m.heights(layout, bodyH)
 
 	out := top
 	for i, line := range layout {
@@ -368,7 +366,7 @@ func (m *Model) View() string {
 
 // layout returns the rows of boxes for the current view and width. The
 // runners and release/deploy boxes are left out when they have nothing to show.
-func (m *Model) layout(w int, content [][]output.Row) [][]int {
+func (m *Model) layout(w int, filled map[string]bool) [][]int {
 	var layout [][]int
 	switch m.view {
 	case "prs":
@@ -393,7 +391,7 @@ func (m *Model) layout(w int, content [][]output.Row) [][]int {
 	for _, line := range layout {
 		var kept []int
 		for _, b := range line {
-			if (b == 4 || b == 5) && len(content[b]) == 0 { // runners, release/deploy
+			if (b == 4 || b == 5) && !filled[m.boxes[b].sections[0]] { // runners, release/deploy
 				continue
 			}
 			kept = append(kept, b)
@@ -414,32 +412,30 @@ func contains(list []int, x int) bool {
 	return false
 }
 
-// fit makes the heights add up to total: it shrinks the tallest rows down to
-// minBox, then gives the space left to row grow. The caller checks that
-// len(heights)*minBox <= total.
-func fit(heights []int, total, grow int) {
-	sum := func() int {
-		n := 0
-		for _, x := range heights {
-			n += x
+// heights shares total among the rows of boxes by weight. It ignores how many
+// lines the boxes hold, so that they keep their size when the data changes. The
+// caller checks that len(layout)*minBox <= total.
+func (m *Model) heights(layout [][]int, total int) []int {
+	weights := make([]int, len(layout))
+	sum, heaviest := 0, 0
+	for i, line := range layout {
+		for _, b := range line {
+			weights[i] = max(weights[i], m.boxes[b].weight)
 		}
-		return n
-	}
-	for sum() > total {
-		tallest := 0
-		for i, x := range heights {
-			if x > heights[tallest] {
-				tallest = i
-			}
+		sum += weights[i]
+		if weights[i] > weights[heaviest] {
+			heaviest = i
 		}
-		if heights[tallest] <= minBox {
-			break
-		}
-		heights[tallest]--
 	}
-	if d := total - sum(); d > 0 {
-		heights[grow] += d
+	out := make([]int, len(layout))
+	spare := total - len(layout)*minBox
+	left := spare
+	for i, w := range weights {
+		out[i] = minBox + spare*w/sum
+		left -= spare * w / sum
 	}
+	out[heaviest] += left
+	return out
 }
 
 // split divides width into n columns that add up to width.

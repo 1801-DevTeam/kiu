@@ -281,13 +281,13 @@ func TestAgentRows(t *testing.T) {
 		}
 	}
 	want := []string{
-		"Claude · kiucli — waiting for your approval: Bash 1m",
-		"Codex · " + strings.Repeat("x", 23) + "… — finished, your turn 1h",
-		"Codex · ri — finished, your turn 2m",
 		"Claude · flows (aaaa) — finished, your turn 1m",
 		"Claude · flows (cccc) — working 0s",
-		"Codex · older — working (no recent activity) 2h",
+		"Claude · kiucli — waiting for your approval: Bash 1m",
 		"Claude · old — waiting for your approval (no recent activity) 1h",
+		"Codex · older — working (no recent activity) 2h",
+		"Codex · ri — finished, your turn 2m",
+		"Codex · " + strings.Repeat("x", 23) + "… — finished, your turn 1h",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -340,6 +340,7 @@ func TestAgentTitles(t *testing.T) {
 		_, body, _ := strings.Cut(out, "AGENTS\n")
 		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 		col := -1
+		last := lines[len(lines)-1] // "Pro Recruinterest"
 		for _, l := range lines {
 			if width > 0 && ansi.StringWidth(l) > width {
 				t.Errorf("%d: too wide: %q", width, l)
@@ -355,10 +356,10 @@ func TestAgentTitles(t *testing.T) {
 				t.Errorf("%d: no %s:\n%s", width, want, out)
 			}
 		}
-		if width == 0 && !strings.Contains(out, "Pro Recruinterest ") || width >= 62 && !strings.Contains(lines[0], "Claude") {
+		if width == 0 && !strings.Contains(out, "Pro Recruinterest ") || width >= 62 && !strings.Contains(last, "Claude") {
 			t.Errorf("%d: name or agent missing:\n%s", width, out)
 		}
-		if width != 40 && !strings.Contains(lines[0], "waiting for your approval: Bash") {
+		if width != 40 && !strings.Contains(last, "waiting for your approval: Bash") {
 			t.Errorf("%d: the state must not be cut:\n%s", width, out)
 		}
 	}

@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.2.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.2.2. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -83,7 +83,9 @@ Every row starts with a status word, so colour is never the only signal: `ready`
 or stale items. Colours read on dark and light backgrounds; `NO_COLOR=1` turns them off.
 
 GitHub is read every `refresh_seconds` in the background (at most 4 `gh` processes at
-once); the screen fills in as the data arrives. Agents are re-read every 2 seconds.
+once). The first time the screen fills in as the data arrives; later refreshes keep the last
+complete data until the new one is ready, and the boxes keep their size
+unless one appears or disappears (Runners, Release / deploy) or an error is shown. Agents are re-read every 2 seconds.
 
 | Key | Action |
 |-----|--------|
@@ -149,7 +151,8 @@ Billing rewrite  — waiting for your approval: Bash  4m  Claude · billing
 Claude · flows   — finished, your turn              1h
 ```
 
-Permission requests come first, in the strongest colour. A Claude Code session you named
+Agents are listed by name, so each one keeps its place; permission requests have the
+strongest colour. A Claude Code session you named
 with `/rename` or `claude --name` shows that name first, and the agent and folder at the
 end; kiu learns a new name at your next prompt. Other sessions, and Codex ones, show the
 agent and the project folder. Sessions whose names look the same get a short id suffix.
@@ -194,7 +197,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.2.1
+v=v0.2.2
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

@@ -6,7 +6,7 @@ an issue before writing code, so we can agree on it first.
 
 ## Build and test
 
-You need Go 1.25 or later.
+You need Go 1.27.5 or later.
 
 ```sh
 go build -o kiu ./cmd/kiu

@@ -267,12 +267,12 @@ func TestSingleOwnerShortNames(t *testing.T) {
 func TestAgentRows(t *testing.T) {
 	s := model.Snapshot{GeneratedAt: now, HooksSeen: true, Agents: []model.Agent{
 		{Agent: "claude", ID: "aaaa1111", Project: "flows", State: "turn_finished", UpdatedAt: now.Add(-time.Minute)},
-		{Agent: "codex", ID: "bbbb", Project: "ri", State: "waiting_input", UpdatedAt: now.Add(-2 * time.Minute)},
+		{Agent: "codex", ID: "bbbb", Project: "ri", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Minute)},
 		{Agent: "claude", ID: "cccc2222", Project: "flows", State: "working", UpdatedAt: now},
 		{Agent: "claude", ID: "dddd", Project: "kiucli", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
 		{Agent: "claude", ID: "eeee", Project: "old", State: "needs_permission", UpdatedAt: now.Add(-time.Hour), Stale: true},
 		{Agent: "codex", ID: "ffff", Project: "older", State: "working", UpdatedAt: now.Add(-2 * time.Hour), Stale: true},
-		{Agent: "codex", ID: "gggg", Project: strings.Repeat("x", 40), State: "waiting_input", UpdatedAt: now.Add(-time.Hour)},
+		{Agent: "codex", ID: "gggg", Project: strings.Repeat("x", 40), State: "turn_finished", UpdatedAt: now.Add(-time.Hour)},
 	}}
 	var got []string
 	for _, r := range Rows(s, now) {
@@ -282,8 +282,8 @@ func TestAgentRows(t *testing.T) {
 	}
 	want := []string{
 		"Claude · kiucli — waiting for your approval: Bash 1m",
-		"Codex · " + strings.Repeat("x", 23) + "… — waiting for your answer 1h",
-		"Codex · ri — waiting for your answer 2m",
+		"Codex · " + strings.Repeat("x", 23) + "… — finished, your turn 1h",
+		"Codex · ri — finished, your turn 2m",
 		"Claude · flows (aaaa) — finished, your turn 1m",
 		"Claude · flows (cccc) — working 0s",
 		"Codex · older — working (no recent activity) 2h",

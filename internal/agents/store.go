@@ -240,7 +240,13 @@ func (s *Store) read(n string) (Session, error) {
 		return Session{}, err
 	}
 	var sess Session
-	if len(data) > maxFileSize || json.Unmarshal(data, &sess) != nil || sess.UpdatedAt.IsZero() ||
+	if len(data) > maxFileSize || json.Unmarshal(data, &sess) != nil {
+		return Session{}, errMalformed
+	}
+	if sess.State == "waiting_input" { // written by v0.1.0 from idle_prompt, which only follows a finished turn
+		sess.State = TurnFinished
+	}
+	if sess.UpdatedAt.IsZero() ||
 		strings.TrimSuffix(n, fileExt) != sess.ID || (sess.Agent != "claude" && sess.Agent != "codex") ||
 		!knownState(sess.State) {
 		return Session{}, errMalformed
@@ -251,7 +257,7 @@ func (s *Store) read(n string) (Session, error) {
 
 // sortSessions puts fresh sessions first, then by urgency, then newest first.
 func sortSessions(s []Session) {
-	rank := map[State]int{NeedsPermission: 0, WaitingInput: 1, TurnFinished: 2, Working: 3}
+	rank := map[State]int{NeedsPermission: 0, TurnFinished: 1, Working: 2}
 	sort.SliceStable(s, func(i, j int) bool {
 		a, b := s[i], s[j]
 		if a.Stale != b.Stale {
@@ -266,7 +272,7 @@ func sortSessions(s []Session) {
 
 func knownState(s State) bool {
 	switch s {
-	case NeedsPermission, WaitingInput, Working, TurnFinished:
+	case NeedsPermission, Working, TurnFinished:
 		return true
 	}
 	return false

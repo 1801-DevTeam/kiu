@@ -22,7 +22,7 @@ func TestParseHook(t *testing.T) {
 		rm    bool
 	}{
 		{"permission prompt", `{"session_id":"s1","cwd":"/w/api","hook_event_name":"Notification","notification_type":"permission_prompt","message":"` + secret + `"}`, true, NeedsPermission, "", false},
-		{"idle prompt", `{"session_id":"s1","hook_event_name":"Notification","notification_type":"idle_prompt","message":"` + secret + `"}`, true, WaitingInput, "", false},
+		{"idle prompt", `{"session_id":"s1","hook_event_name":"Notification","notification_type":"idle_prompt","message":"` + secret + `"}`, false, "", "", false},
 		{"other notification", `{"session_id":"s1","hook_event_name":"Notification","notification_type":"auth_success"}`, false, "", "", false},
 		{"permission request", `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"` + secret + `"}}`, true, NeedsPermission, "Bash", false},
 		{"mcp tool", `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"mcp__srv__do.it"}`, true, NeedsPermission, "mcp__srv__do.it", false},
@@ -193,7 +193,7 @@ func TestStaleAndPrune(t *testing.T) {
 	}
 	apply("fresh", Working, now.Add(-time.Hour))
 	apply("perm", NeedsPermission, now.Add(-2*time.Hour))
-	apply("stale", WaitingInput, now.Add(-13*time.Hour))
+	apply("stale", TurnFinished, now.Add(-13*time.Hour))
 	apply("old", TurnFinished, now.Add(-25*time.Hour))
 	os.WriteFile(filepath.Join(dir, "deadbeefdeadbeefdeadbeefdeadbeef.json"), []byte("{broken"), 0o600)
 	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o600)
@@ -301,5 +301,38 @@ func TestSymlinkedParentRefused(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(real); len(entries) != 0 {
 		t.Error("something was created through the symlinked parent")
+	}
+}
+
+// An idle Claude session after a finished turn must not read as waiting for an answer:
+// Stop sets TurnFinished, the later idle_prompt is ignored, and a v0.1.0 file that
+// still says waiting_input is read as a finished turn.
+func TestIdlePromptKeepsTurnFinished(t *testing.T) {
+	s, dir := newStore(t)
+	for _, in := range []string{
+		`{"session_id":"s1","cwd":"/w/autopilot","hook_event_name":"Stop"}`,
+		`{"session_id":"s1","cwd":"/w/autopilot","hook_event_name":"Notification","notification_type":"idle_prompt"}`,
+	} {
+		if ev, ok := ParseHook("claude", []byte(in)); ok {
+			if err := s.Apply(ev, now.Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	legacy := `{"agent":"claude","id":"0123456789abcdef0123456789abcdef","cwd":"/w/mvp","state":"waiting_input","updated_at":"` + now.Add(-time.Hour).Format(time.RFC3339) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "0123456789abcdef0123456789abcdef.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.List(now, 12*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("sessions = %+v", list)
+	}
+	for _, x := range list {
+		if x.State != TurnFinished {
+			t.Errorf("%s state = %s, want %s", x.CWD, x.State, TurnFinished)
+		}
 	}
 }

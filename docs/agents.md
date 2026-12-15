@@ -4,6 +4,8 @@
 on you. It runs as a hook; it always exits 0, prints nothing and never answers a
 permission request, so it cannot change what the agent does.
 
+## Connect your agents
+
 `kiu hook install` adds it for you:
 
 - it shows every hook it would add and writes only after you answer `y`;
@@ -20,6 +22,8 @@ type `/hooks` in Codex.
 
 `kiu hook install --print` only prints the settings, to add them by hand.
 
+## The Agents box
+
 The Agents box is always on screen, first, in every view. Each line reads as a sentence,
 with how long the agent has been waiting:
 
@@ -34,7 +38,14 @@ with `/rename` or `claude --name` shows that name first, and the agent and folde
 end; kiu learns a new name at your next prompt. Other sessions, and Codex ones, show the
 agent and the project folder. Sessions whose names look the same get a short id suffix.
 
-By hand, for **Claude Code**: merge this into `~/.claude/settings.json`, do not replace the
+Known limits: agents send no event when you approve a request, so the line keeps saying
+`waiting for your approval` until that tool ends, which for a long command can take a while.
+They also do not say which call a request belongs to: if two calls of the same tool run in
+parallel, the end of one clears the wait of the other.
+
+## Connect by hand
+
+For **Claude Code**: merge this into `~/.claude/settings.json`, do not replace the
 file. If an event is already there, add the entry to its list and keep the others:
 
 ```json
@@ -57,12 +68,9 @@ For **Codex**, in `~/.codex/hooks.json` with the same format: `PermissionRequest
 `kiu hook codex`. Codex versions without hooks can only report finished turns, with
 `notify = ["kiu", "hook", "codex"]` in `~/.codex/config.toml`.
 
-Known limits: agents send no event when you approve a request, so the line keeps saying
-`waiting for your approval` until that tool ends, which for a long command can take a while.
-They also do not say which call a request belongs to: if two calls of the same tool run in
-parallel, the end of one clears the wait of the other.
+## What is stored
 
-**What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
+Per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
 id, the name you gave the session, the working directory, the process number, the state (needs permission,
 working, turn finished), the tool name of a permission request, and the time. The name is
@@ -70,12 +78,16 @@ the only free text: it is cut to 100 characters and stripped of control characte
 Prompts, messages, tool input and transcripts are never stored. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
 
-**Notifications.** With `notifications = true` the live screen shows a desktop notification
+## Notifications
+
+With `notifications = true` the live screen shows a desktop notification
 when an agent starts waiting for your permission: the session name and the tool, nothing
 else. kiu must be running, in any tab. It uses `osascript` on macOS and `notify-send` on
 Linux; on macOS they appear under "Script Editor", which must be allowed to notify.
 
-**Disconnected sessions.** At each prompt the hook also stores the process number of the
+## Disconnected sessions
+
+At each prompt the hook also stores the process number of the
 agent. When that process no longer runs and the agent never said goodbye (terminal closed,
 crash), the line reads `— disconnected`, no longer counts as waiting, and goes away an hour
 after its last event. Agents running in a container or on another machine are not supported.

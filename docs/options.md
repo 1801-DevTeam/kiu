@@ -35,7 +35,9 @@ approve = "APPROVED: yes"
 reject = "APPROVED: no"
 ```
 
-**Ready rules** (`require_approval` and `approval_comment`) only decide which pull requests
+## Ready rules
+
+The ready rules (`require_approval` and `approval_comment`) only decide which pull requests
 kiu lists as ready. They change nothing on GitHub: kiu never approves, merges or unlocks a
 pull request.
 

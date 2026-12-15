@@ -1,12 +1,12 @@
 # kiu
 
-`kiu` is a terminal screen, in the spirit of btop, that shows everything currently
-waiting on you: AI agent sessions waiting for a human, pull requests and their approval
-state, GitHub Actions runs, self-hosted runners and the latest deploys.
+`kiu` shows what is waiting on you, on one terminal screen: AI agents that need an answer,
+pull requests ready to merge or blocked, GitHub Actions and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-It runs on macOS and Linux, for github.com only (not GitHub Enterprise Server).
+It is free, runs on macOS and Linux, and only reads from GitHub: it never changes anything
+there. It works with github.com, not with GitHub Enterprise Server.
 
 ## Install
 
@@ -18,14 +18,14 @@ brew install 1801-devteam/kiu/kiu
 kiu hook install
 ```
 
-Use the full name in the second command: Homebrew refuses the short `kiu` from a tap you
-have not trusted, and the full name trusts this formula only. It also installs the
-[GitHub CLI](https://cli.github.com); if you have never used it, log in once with
-`gh auth login`.
-
-The third command connects Claude Code and Codex. It shows what it would add to their
-settings and asks before writing; see [Agents](docs/agents.md). Skip it if you use neither.
 Then run `kiu`.
+
+- If you have never used the [GitHub CLI](https://cli.github.com), which is installed too, log
+  in once with `gh auth login`.
+- `kiu hook install` connects Claude Code and Codex: it shows what it would add to their
+  settings and asks first ([more](docs/agents.md)). Skip it if you use neither.
+- Keep the full name in the second command: Homebrew refuses the short `kiu` from a tap you
+  have not trusted.
 
 Update with `brew update && brew upgrade kiu`. No Homebrew? See
 [Manual install](docs/install.md).
@@ -33,12 +33,10 @@ Update with `brew update && brew upgrade kiu`. No Homebrew? See
 ## First run
 
 ```sh
-kiu              # live screen
-kiu prs          # only pull requests (views: all, prs, agents, ci)
-kiu --once       # plain-text snapshot (progress on stderr when it is a terminal)
-kiu agents --once
-kiu --json       # the whole snapshot as JSON
-kiu hook install # connect Claude Code and Codex
+kiu          # the live screen
+kiu prs      # only pull requests (also: kiu agents, kiu ci)
+kiu --once   # print it once and exit
+kiu --json   # the same data, as JSON
 ```
 
 What needs you comes first: agents waiting for you and pull requests ready to merge. Then the
@@ -48,7 +46,7 @@ help.
 
 **Working alone?** GitHub does not let you approve your own pull requests, so with the
 defaults yours never become ready: turn off "Require approval" in the options
-([why](docs/options.md)).
+([why](docs/options.md#ready-rules)).
 
 ## Documentation
 

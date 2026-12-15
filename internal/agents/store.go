@@ -127,6 +127,8 @@ func name(agent, sessionID string) string {
 // Apply records an event.
 func (s *Store) Apply(ev Event, now time.Time) error {
 	n := name(ev.Agent, ev.SessionID)
+	unlock, _ := s.lock() // without the lock the event is still worth recording
+	defer unlock()
 	if ev.Remove {
 		return s.remove(n)
 	}
@@ -193,8 +195,31 @@ func (s *Store) remove(n string) error {
 	return s.root.Remove(n)
 }
 
+// lock serialises hooks and the clean-up across processes. It gives up after
+// about 100 ms, so a hook never holds the agent back.
+func (s *Store) lock() (unlock func(), ok bool) {
+	f, err := s.root.OpenFile(".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return func() {}, false
+	}
+	for range 20 {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			return func() { f.Close() }, true // closing releases the lock
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.Close()
+	return func() {}, false
+}
+
 // removeUnchanged deletes n unless a hook has rewritten it since seen was read.
+// When the lock is busy the file stays until the next refresh.
 func (s *Store) removeUnchanged(n string, seen os.FileInfo) {
+	unlock, ok := s.lock()
+	defer unlock()
+	if !ok {
+		return
+	}
 	if fi, err := s.root.Lstat(n); err == nil && os.SameFile(fi, seen) && fi.ModTime().Equal(seen.ModTime()) {
 		s.remove(n)
 	}

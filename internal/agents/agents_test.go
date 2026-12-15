@@ -395,3 +395,41 @@ func TestRemoveUnchangedKeepsRewrittenFile(t *testing.T) {
 		t.Error("unchanged file must be deleted")
 	}
 }
+
+func TestLockIsExclusiveAndBounded(t *testing.T) {
+	s, dir := newStore(t)
+	other, err := Open(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	ev := Event{Agent: "claude", SessionID: "s1", State: Working}
+	if err := s.Apply(ev, now); err != nil {
+		t.Fatal(err)
+	}
+	n := name("claude", "s1")
+	seen, _ := s.root.Lstat(n)
+
+	unlock, ok := other.lock()
+	if !ok {
+		t.Fatal("free lock not taken")
+	}
+	s.removeUnchanged(n, seen)
+	if _, err := s.root.Lstat(n); err != nil {
+		t.Error("clean-up must not delete while a hook holds the lock")
+	}
+	start := time.Now()
+	ev.State = NeedsPermission
+	if err := s.Apply(ev, now); err != nil { // recorded even when the lock stays busy
+		t.Error(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("a busy lock held the hook for %v", d)
+	}
+	unlock()
+	if u, ok := s.lock(); !ok {
+		t.Error("lock not released")
+	} else {
+		u()
+	}
+}

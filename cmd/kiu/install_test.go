@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -99,6 +100,10 @@ func TestInstallAddsOnlyWhatIsMissing(t *testing.T) {
 	if len(backups) != 1 || get(t, backups[0]) != userSettings {
 		t.Errorf("backup = %v", backups)
 	}
+	before, _ := os.Stat(claude)
+	if saved, _ := os.Stat(backups[0]); saved.Sys().(*syscall.Stat_t).Gid != before.Sys().(*syscall.Stat_t).Gid || saved.Mode() != before.Mode() {
+		t.Error("backup has other permissions")
+	}
 	if fi, _ := os.Stat(codex); fi == nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("new Codex file = %v", fi)
 	}
@@ -144,7 +149,7 @@ func TestInstallStopsOnFilesItCannotEdit(t *testing.T) {
 }
 
 func TestInstallRecognisesKiuAtAnotherPath(t *testing.T) {
-	for _, cmd := range []string{"~/bin/kiu hook claude", "kiu hook claude", "'/a b/kiu' hook claude", `"$HOME/bin/kiu" hook claude`, "/x/kiu hook claude || true"} {
+	for _, cmd := range []string{"~/bin/kiu hook claude", "kiu hook claude", "'/a b/kiu' hook claude", `"$HOME/bin/kiu" hook claude`, "/x/kiu hook claude || true", "/x/kiu 'hook' \"claude\""} {
 		raw, _ := json.Marshal([]any{map[string]any{"hooks": []any{map[string]any{"command": cmd}}}})
 		if kiuCommand(raw, "claude", "/b/kiu hook claude") != cmd {
 			t.Errorf("not recognised: %s", cmd)

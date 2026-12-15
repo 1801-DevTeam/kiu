@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/1801-DevTeam/kiucli/internal/output"
@@ -181,7 +182,7 @@ func (t *target) plan(bin string) error {
 // write backs the file up and replaces it atomically. It refuses when the file
 // has changed since it was shown. It returns the backup's path.
 func (t *target) write(now time.Time) (backup string, err error) {
-	path, mode := t.path, fs.FileMode(0o600)
+	path, mode, gid := t.path, fs.FileMode(0o600), -1 // -1: leave the group alone
 	if t.old != nil {
 		if path, err = filepath.EvalSymlinks(t.path); err != nil { // keep a link a link
 			return "", err
@@ -191,34 +192,53 @@ func (t *target) write(now time.Time) (backup string, err error) {
 			return "", err
 		}
 		mode = fi.Mode().Perm()
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			gid = int(st.Gid)
+		}
 	}
-	if data, err := os.ReadFile(path); t.old == nil && !errors.Is(err, fs.ErrNotExist) || t.old != nil && (err != nil || !bytes.Equal(data, t.old)) {
-		return "", errors.New("changed while you were reading; not written, run the command again")
+	if err := t.unchanged(path); err != nil {
+		return "", err
 	}
 	if t.old != nil {
 		backup = path + ".kiu-backup-" + now.Format("20060102-150405")
-		if err := writeNew(backup, t.old, mode); err != nil {
+		if err := writeNew(backup, t.old, mode, gid); err != nil {
 			return "", err
 		}
 	}
 	tmp := path + ".kiu-tmp-" + fmt.Sprint(os.Getpid())
-	if err := writeNew(tmp, t.new, mode); err != nil {
+	if err := writeNew(tmp, t.new, mode, gid); err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	err = t.unchanged(path) // again: saving the two files took time
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
 	return backup, nil
 }
 
+// unchanged reports whether path still holds what plan read.
+func (t *target) unchanged(path string) error {
+	data, err := os.ReadFile(path)
+	if t.old == nil && errors.Is(err, fs.ErrNotExist) || t.old != nil && err == nil && bytes.Equal(data, t.old) {
+		return nil
+	}
+	return errors.New("changed in the meantime; not written, run the command again")
+}
+
 // writeNew creates path, which must not exist, and syncs it to disk.
-func writeNew(path string, data []byte, mode fs.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+func writeNew(path string, data []byte, mode fs.FileMode, gid int) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	err = f.Chmod(mode) // whatever the umask
+	err = f.Chown(-1, gid) // before the mode: nobody new may read it
+	if err == nil {
+		err = f.Chmod(mode) // whatever the umask
+	}
 	if err == nil {
 		_, err = f.Write(data)
 	}
@@ -326,7 +346,7 @@ func kiuCommand(raw []byte, agent, own string) string {
 		} `json:"hooks"`
 	}
 	json.Unmarshal(raw, &groups) // what does not fit is not a kiu hook
-	re := regexp.MustCompile(`(^|[/\s'"])kiu['"]?\s+hook\s+` + agent + `($|[\s;&|<>)])`)
+	re := regexp.MustCompile(`(^|[/\s'"])kiu['"]?\s+['"]?hook['"]?\s+['"]?` + agent + `['"]?($|[\s;&|<>)])`)
 	for _, g := range groups {
 		for _, h := range g.Hooks {
 			if cmd := strings.Join(append([]string{h.Command}, h.Args...), " "); cmd == own || re.MatchString(cmd) {

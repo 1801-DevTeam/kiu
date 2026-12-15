@@ -67,7 +67,7 @@ func TestCodexLimits(t *testing.T) {
 	put(home+"/sessions/2026/01/09/a.jsonl", event("codex", 99), now.Add(-time.Hour))
 	put(home+"/sessions/2026/01/10/b.jsonl", event("codex", 5)+"\n"+long+event("codex", 7)+"\n"+event("codex_mini", 50)+"\nhalf a li", now.Add(-time.Minute))
 	put(home+"/sessions/2026/01/10/c.jsonl", `{"type":"event_msg","payload":{"type":"user","text":"\"rate_limits\":{"}}`, now) // no limits yet
-	put(home+"/sessions/2026/01/10/e.jsonl", strings.Replace(event("codex", 3), "T11:", "T10:", 1), now) // written last, read earlier
+	put(home+"/sessions/2026/01/10/e.jsonl", strings.Replace(event("codex", 3), "T11:", "T10:", 1), now)                       // written last, read earlier
 	put(home+"-work/sessions/2026/01/10/d.jsonl", event("codex", 61), now)
 	os.MkdirAll(home+"-empty/sessions", 0o700)
 	got := CodexLimits(home)

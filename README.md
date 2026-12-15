@@ -4,25 +4,63 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** early development.
+**Status:** v0.1.0, first release. macOS and Linux.
 
 ## Privacy
 
-`kiu` runs entirely on your machine. It opens no network connection of its own: GitHub
-data comes only from your installed [GitHub CLI](https://cli.github.com) (`gh api`,
-read-only calls, with your existing `gh` login). No telemetry, no update check. CI fails
-if any package, dependencies included, imports a networking library (`net`, `net/http`,
-`crypto/tls`, ...); only the pure parsers `net/url` and `net/netip` are allowed.
+`kiu` runs entirely on your machine.
 
-## Try it
+- **No network code of its own.** It opens no connection, sends no telemetry and never
+  checks for updates. CI fails if any package, dependencies included, imports a
+  networking library (`net`, `net/http`, `crypto/tls`, ...); only the pure parsers
+  `net/url` and `net/netip` are allowed.
+- **GitHub is read through your [GitHub CLI](https://cli.github.com)**, with your
+  existing `gh` login: read-only `gh api` calls for pull requests, reviews, checks,
+  Actions runs and runners. `kiu` never writes to GitHub and never reads your token.
+- **What it keeps on disk**, all in your home directory: the optional config file
+  (`~/.config/kiu/config.toml`) and the agent session states written by the hooks
+  (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)). Prompts,
+  messages, tool input and transcripts are never stored. GitHub data is kept in memory
+  only.
+- **Removing everything**: delete the binary, `~/.config/kiu` and `~/.local/state/kiu`
+  (or the `$XDG_CONFIG_HOME` / `$XDG_STATE_HOME` equivalents), and remove the hook
+  entries from your Claude Code and Codex settings.
+
+## Install
+
+Requirements: the [GitHub CLI](https://cli.github.com), logged in (`gh auth login`).
+Listing self-hosted runners needs admin access to the organisation or repository;
+everything else needs only read access.
+
+Download the archive for your system from the
+[latest release](https://github.com/1801-DevTeam/kiucli/releases/latest), check it
+against `checksums.txt` and put `kiu` on your `PATH`:
 
 ```sh
-go build -o kiu ./cmd/kiu
-./kiu            # live screen
-./kiu prs        # only pull requests (views: all, prs, agents, ci)
-./kiu --once     # plain-text snapshot (progress on stderr when it is a terminal)
-./kiu agents --once
-./kiu --json     # the whole snapshot as JSON
+v=v0.1.0
+os=darwin    # or linux
+arch=arm64   # or amd64
+gh release download "$v" -R 1801-DevTeam/kiucli -p "kiu_${v}_${os}_${arch}.tar.gz" -p checksums.txt
+grep "kiu_${v}_${os}_${arch}.tar.gz" checksums.txt | shasum -a 256 -c   # sha256sum -c on Linux
+tar -xzf "kiu_${v}_${os}_${arch}.tar.gz"
+install -m 0755 "kiu_${v}_${os}_${arch}/kiu" ~/.local/bin/kiu   # any directory on your PATH
+kiu --version
+```
+
+The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
+quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.
+
+Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiucli/cmd/kiu@latest`.
+
+## First run
+
+```sh
+kiu              # live screen
+kiu prs          # only pull requests (views: all, prs, agents, ci)
+kiu --once       # plain-text snapshot (progress on stderr when it is a terminal)
+kiu agents --once
+kiu --json       # the whole snapshot as JSON
+kiu hook install --print   # the hook settings for Claude Code and Codex
 ```
 
 ## The live screen
@@ -138,6 +176,18 @@ turn finished), the tool name of a permission request, and the time. Prompts, me
 tool input and transcripts are never stored; the line kiu shows is built from the state
 and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
+
+## Uninstall
+
+Delete the `kiu` binary, the hook entries in `~/.claude/settings.json`,
+`~/.codex/config.toml` and `~/.codex/hooks.json`, and the folders `~/.config/kiu` and
+`~/.local/state/kiu`.
+
+## Releasing
+
+Maintainers: add a `## vX.Y.Z` section to [CHANGELOG.md](CHANGELOG.md), merge, then push
+the tag `vX.Y.Z` on `main`. The release workflow runs the CI checks, builds the archives
+with `scripts/release-build.sh` and publishes them with `checksums.txt`.
 
 ## Licence
 

@@ -20,57 +20,63 @@ const (
 
 type startMsg struct{ last bool }
 
-// Chicks in a queue, as "kiu" sounds, one on each letter. A letter here is a pixel
-// and two rows make a line of text; the eye is a hole.
+// The name, on a field of falling characters; a # is a solid cell.
 var logo = []string{
-	"...YYY........YYY........YYY....",
-	"..YYYYY......YYYYY......YYYYY...",
-	"..YYY.YOO....YYY.YOO....YYY.YOO.",
-	"..YYYYYO.....YYYYYO.....YYYYYO..",
-	"Y.YYYYY....Y.YYYYY....Y.YYYYY...",
-	"YYYYYYYY...YYYYYYYY...YYYYYYYY..",
-	".YYYYYY.....YYYYYY.....YYYYYY...",
-	"..O..O.......O..O.......O..O....",
-	"PPP..PPP...BBBBBBBB...TTT..TTT..",
-	"PPP.PPP....BBBBBBBB...TTT..TTT..",
-	"PPPPPP.......BBBB.....TTT..TTT..",
-	"PPPPP........BBBB.....TTT..TTT..",
-	"PPPPPP.......BBBB.....TTT..TTT..",
-	"PPP.PPP....BBBBBBBB...TTTTTTTT..",
-	"PPP..PPP...BBBBBBBB....TTTTTT...",
-	"................................",
+	"                                  ",
+	"   ###  ###  ###  ###  ###  ###   ",
+	"   ### ###    ######   ###  ###   ",
+	"   ######      ####    ###  ###   ",
+	"   ### ###      ##     ########   ",
+	"   ###  ###     ##      ######    ",
+	"                                  ",
 }
 
-var logoColors = map[byte]lipgloss.TerminalColor{
-	'Y': lipgloss.AdaptiveColor{Light: "#E0A800", Dark: "#FFD54A"},
-	'O': lipgloss.AdaptiveColor{Light: "#D9600A", Dark: "#FF8A3D"},
-	'P': colPurple, 'B': colRunning, 'T': colTeal,
+const by = "by 1801"
+
+var (
+	rainGlyphs = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789") // all one cell wide
+	// From the head of a drop to the end of its tail.
+	rainColors = []lipgloss.AdaptiveColor{
+		{Light: "#14532D", Dark: "#D1FFD6"},
+		{Light: "#15803D", Dark: "#22C55E"},
+		{Light: "#4ADE80", Dark: "#15803D"},
+		{Light: "#86EFAC", Dark: "#14532D"},
+		{Light: "#BBF7D0", Dark: "#0F3D22"},
+	}
+	colLogo = lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#39FF6A"}
+)
+
+type rainMsg struct{}
+
+func rain() tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return rainMsg{} })
 }
 
-// drawLogo turns the pixels into half blocks.
-func drawLogo() []string {
+// drawLogo is one frame of the animation.
+func drawLogo(frame int) []string {
+	solid := lipgloss.NewStyle().Foreground(colLogo).Render("█")
 	var out []string
-	for y := 0; y < len(logo); y += 2 {
+	for y, row := range logo {
 		var line strings.Builder
-		for x := range logo[y] {
-			up, down := logo[y][x], logo[y+1][x]
-			style := lipgloss.NewStyle()
+		for x := range row {
+			// A drop falls in each column, with its own start and pause.
+			period := len(logo) + len(rainColors) + x*7%5
+			behind := (frame+x*x*5+x*3)%period - y // cells behind the head
 			switch {
-			case up == '.' && down == '.':
+			case row[x] == '#':
+				line.WriteString(solid)
+			case behind < 0 || behind >= len(rainColors),
+				x > 0 && row[x-1] == '#' || x < len(row)-1 && row[x+1] == '#': // keeps the letters sharp
 				line.WriteByte(' ')
-			case up == '.':
-				line.WriteString(style.Foreground(logoColors[down]).Render("▄"))
-			case down == '.':
-				line.WriteString(style.Foreground(logoColors[up]).Render("▀"))
-			case up == down:
-				line.WriteString(style.Foreground(logoColors[up]).Render("█"))
 			default:
-				line.WriteString(style.Foreground(logoColors[up]).Background(logoColors[down]).Render("▀"))
+				glyph := rainGlyphs[(x*31+y*17+frame/3*(x%3))%len(rainGlyphs)]
+				line.WriteString(lipgloss.NewStyle().Foreground(rainColors[behind]).Render(string(glyph)))
 			}
 		}
 		out = append(out, line.String())
 	}
-	return out
+	label := lipgloss.NewStyle().Foreground(colLogo).Render(by)
+	return append(out, lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, label))
 }
 
 // startTimers end the start screen.
@@ -78,14 +84,14 @@ func startTimers() tea.Cmd {
 	after := func(d time.Duration, last bool) tea.Cmd {
 		return tea.Tick(d, func(time.Time) tea.Msg { return startMsg{last} })
 	}
-	return tea.Batch(after(startMin, false), after(startMax, true))
+	return tea.Batch(after(startMin, false), after(startMax, true), rain())
 }
 
 // startView draws the logo with the main settings beside it, or below on narrow screens.
 func (m *Model) startView(w, h int) string {
 	dim := lipgloss.NewStyle().Foreground(colDim)
-	logoW, art := len(logo[0]), drawLogo()
-	const gap, labelW = 3, 11
+	logoW, art := len(logo[0]), drawLogo(m.frame)
+	const gap, labelW = 2, 11
 	rows := max(len(m.d.Start)+1, len(art)) // with the version
 	beside := w >= logoW+gap+labelW+24 && h >= rows+2
 	room := w - 2

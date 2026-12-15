@@ -43,6 +43,28 @@ func TestStartScreenFits(t *testing.T) {
 	}
 }
 
+func TestStartScreenMoves(t *testing.T) {
+	m := starting(72, 54)
+	before := m.View()
+	for range 60 { // every frame keeps its size
+		if _, cmd := m.Update(rainMsg{}); cmd == nil {
+			t.Fatal("the animation stops")
+		}
+		for _, l := range drawLogo(m.frame) {
+			if ansi.StringWidth(l) != len(logo[0]) {
+				t.Fatalf("frame %d: %q", m.frame, l)
+			}
+		}
+	}
+	if m.View() == before || !strings.Contains(before, "by 1801") {
+		t.Error("no animation, or no name under the logo")
+	}
+	m.Update(startMsg{last: true})
+	if _, cmd := m.Update(rainMsg{}); cmd != nil {
+		t.Error("the animation goes on after the start screen")
+	}
+}
+
 func TestStartScreenEnds(t *testing.T) {
 	part := snap(1)
 	data := progressMsg(github.Progress{Stage: "repositories", Total: 2, Partial: &part})

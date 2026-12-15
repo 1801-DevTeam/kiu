@@ -102,6 +102,7 @@ type Model struct {
 
 	starting bool // the start screen is shown
 	readable bool // it has been for long enough
+	frame    int  // of its animation
 
 	options *options // the options screen, when open
 	reload  bool     // the options were saved: start again with the new ones
@@ -189,6 +190,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.partial = msg.Partial
 			}
 		}
+	case rainMsg:
+		if !m.starting {
+			return m, nil // nothing left to animate
+		}
+		m.frame++
+		return m, rain()
 	case startMsg:
 		m.readable = true
 		if msg.last {

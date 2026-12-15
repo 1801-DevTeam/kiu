@@ -54,6 +54,10 @@ type Agent struct {
 	Tool      string    `json:"tool,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Stale     bool      `json:"stale"`
+	PID       int       `json:"-"`
+	AskedAt   time.Time `json:"-"` // when the current permission request came
+	// Disconnected: the agent ended without saying so (terminal closed, crash).
+	Disconnected bool `json:"disconnected"`
 }
 
 // RateLimit is the REST quota seen in the latest responses, and the back-off.

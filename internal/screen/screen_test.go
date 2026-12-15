@@ -2,6 +2,7 @@ package screen
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,6 +45,9 @@ type fake struct {
 	snap     model.Snapshot
 	release  chan struct{} // when set, Refresh waits for it
 	panicMsg string
+	agents   []model.Agent
+	opened   []string
+	notified []string
 }
 
 func (f *fake) deps() Deps {
@@ -62,10 +66,19 @@ func (f *fake) deps() Deps {
 		},
 		Interval: func() time.Duration { return time.Minute },
 		Agents: func(time.Time) ([]model.Agent, model.Hooks, string) {
+			if f.agents != nil {
+				return f.agents, model.HooksSeen, ""
+			}
 			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, model.HooksSeen, ""
 		},
-		Now:  func() time.Time { return t0 },
-		Send: func(m tea.Msg) { f.mu.Lock(); f.sent = append(f.sent, m); f.mu.Unlock() },
+		Now:     func() time.Time { return t0 },
+		OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
+		Focus: func(pid int) error {
+			f.opened = append(f.opened, fmt.Sprint(pid))
+			return errors.New("no such terminal")
+		},
+		Notify: func(title, text string) error { f.notified = append(f.notified, title+" | "+text); return nil },
+		Send:   func(m tea.Msg) { f.mu.Lock(); f.sent = append(f.sent, m); f.mu.Unlock() },
 	}
 }
 
@@ -190,8 +203,8 @@ func TestKeys(t *testing.T) {
 	m.Update(key("down"))
 	m.Update(key("j"))
 	m.View()
-	if m.boxes[2].offset != 2 {
-		t.Errorf("offset = %d", m.boxes[2].offset)
+	if m.boxes[2].cursor != 2 {
+		t.Errorf("cursor = %d", m.boxes[2].cursor)
 	}
 	m.Update(key("G"))
 	v := m.View()
@@ -301,6 +314,84 @@ func boxTops(v string) string {
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// runCmd executes a command, batches included, and feeds the messages back.
+func runCmd(m *Model, cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			runCmd(m, c)
+		}
+		return
+	}
+	m.Update(msg)
+}
+
+func TestEnterOpens(t *testing.T) {
+	sn := snap(3)
+	for i := range sn.Repos[0].PullRequests {
+		p := &sn.Repos[0].PullRequests[i]
+		p.URL = fmt.Sprintf("https://github.com/acme/api/pull/%d", p.Number)
+	}
+	f := &fake{snap: sn, agents: []model.Agent{{Agent: "claude", ID: "aaaa1111", Project: "api", State: "working", PID: 42, UpdatedAt: t0}}}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	m.View()
+	runCmd(m, m.key(key("enter"))) // the agent
+	if v := m.View(); !strings.Contains(v, "no such terminal") {
+		t.Errorf("the reason must be shown:\n%s", v)
+	}
+	m.focus = 2
+	m.Update(key("down"))
+	m.View()
+	// A pull request that appears above must not move the cursor to another one.
+	sn.Repos[0].PullRequests = slices.Insert(slices.Clone(sn.Repos[0].PullRequests), 1,
+		model.PullRequest{Repo: "acme/api", Number: 99, URL: "https://github.com/acme/api/pull/99", UpdatedAt: t0, NotReadyBecause: []string{"draft"}})
+	m.Update(resultMsg{snap: sn})
+	if v := m.View(); !strings.Contains(v, "›failing  acme/api#101") {
+		t.Errorf("cursor:\n%s", v)
+	}
+	runCmd(m, m.key(key("enter")))
+	m.focus = 4 // runners have no page
+	m.View()
+	runCmd(m, m.key(key("enter")))
+	if got, want := strings.Join(f.opened, " "), "42 https://github.com/acme/api/pull/101"; got != want {
+		t.Errorf("opened %q, want %q", got, want)
+	}
+	if v := m.View(); !strings.Contains(v, "nothing to open") {
+		t.Errorf("runners:\n%s", v)
+	}
+}
+
+func TestNotifyOncePerRequest(t *testing.T) {
+	agent := func(id, state string) model.Agent {
+		return model.Agent{Agent: "claude", ID: id, Title: "Billing " + id, State: state, Tool: "Bash", UpdatedAt: t0}
+	}
+	f := &fake{snap: snap(1), agents: []model.Agent{agent("a", "needs_permission"), agent("b", "working")}}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	step := func(list ...model.Agent) {
+		before := m.agents
+		m.agents = list
+		runCmd(m, m.notify(before))
+	}
+	gone := agent("c", "needs_permission")
+	gone.Disconnected = true
+	step(agent("a", "needs_permission"), agent("b", "needs_permission"), gone) // only b is new
+	step(agent("a", "needs_permission"), agent("b", "needs_permission"))       // nothing new
+	if got := strings.Join(f.notified, "; "); got != "kiu: Billing b | waiting for your approval: Bash" {
+		t.Errorf("notified %q", got)
+	}
+	again := agent("b", "needs_permission") // granted, and a new request within the same tick
+	again.AskedAt = t0.Add(time.Second)
+	step(agent("a", "needs_permission"), again)
+	if len(f.notified) != 2 {
+		t.Errorf("a new request must be notified: %q", f.notified)
+	}
 }
 
 func TestBoxesKeepTheirSize(t *testing.T) {

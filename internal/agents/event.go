@@ -45,6 +45,8 @@ type Event struct {
 	ToolDone  bool   // a tool ended: clears the wait for that tool
 	Title     string // the name the user gave the session
 	HasTitle  bool   // Title is current, even when empty; otherwise keep the stored one
+	Prompt    bool   // a new prompt: the caller fills PID
+	PID       int    // the agent process, 0 when unknown
 	Remove    bool
 }
 
@@ -87,7 +89,7 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 	case "PostToolUse", "PostToolUseFailure": // the approved tool has run
 		ev.State, ev.Tool, ev.ToolDone = Working, cleanTool(in.ToolName), true
 	case "UserPromptSubmit":
-		ev.State = Working
+		ev.State, ev.Prompt = Working, true
 		// Claude Code documents session_title here: absent means no custom title.
 		// Codex documents none.
 		if agent == "claude" {

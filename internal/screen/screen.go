@@ -34,6 +34,10 @@ type Deps struct {
 	Interval func() time.Duration
 	Agents   func(now time.Time) ([]model.Agent, model.Hooks, string) // sessions, hooks, error
 	Now      func() time.Time
+	// OpenURL opens a GitHub page, Focus the terminal of an agent process.
+	OpenURL func(url string) error
+	Focus   func(pid int) error
+	Notify  func(title, text string) error // nil: notifications are off
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
 }
@@ -45,6 +49,7 @@ type (
 		snap model.Snapshot
 		err  string // a panic in the refresh
 	}
+	openedMsg struct{ err error }
 )
 
 // box is one titled panel showing the rows of some sections.
@@ -54,6 +59,9 @@ type box struct {
 	accent   lipgloss.AdaptiveColor
 	weight   int // share of the screen height
 	offset   int
+	cursor   int
+	key      string       // of the row under the cursor, to follow it when rows move
+	rows     []output.Row // as last drawn
 }
 
 // Model is the Bubble Tea model of the screen.
@@ -78,6 +86,7 @@ type Model struct {
 	filter    string
 	filtering bool
 	help      bool
+	message   string // result of the last Enter, until the next key
 	view      string
 	visible   []int // boxes on screen in the current view, in focus order
 }
@@ -132,8 +141,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m, m.key(msg)
 	case tickMsg:
+		before := m.agents
 		m.agents, m.hooks, m.agentsErr = m.d.Agents(m.d.Now())
-		cmds := []tea.Cmd{tick()}
+		cmds := []tea.Cmd{tick(), m.notify(before)}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
 		}
@@ -144,6 +154,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.Partial != nil {
 				m.partial = msg.Partial
 			}
+		}
+	case openedMsg:
+		if msg.err != nil {
+			m.message = output.Sanitize(msg.err.Error())
 		}
 	case resultMsg:
 		m.refreshing, m.partial, m.refreshErr = false, nil, msg.err
@@ -174,6 +188,7 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.resetOffsets()
 		return nil
 	}
+	m.message = ""
 	b := &m.boxes[m.focus]
 	if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] >= '1' && int(k.Runes[0]-'1') < len(output.ViewNames) {
 		m.view = output.ViewNames[k.Runes[0]-'1']
@@ -189,18 +204,20 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.moveFocus(1)
 	case "shift+tab":
 		m.moveFocus(-1)
+	case "enter":
+		return m.open()
 	case "down", "j":
-		b.offset++
+		b.move(b.cursor + 1)
 	case "up", "k":
-		b.offset--
+		b.move(b.cursor - 1)
 	case "pgdown":
-		b.offset += 10
+		b.move(b.cursor + 10)
 	case "pgup":
-		b.offset -= 10
+		b.move(b.cursor - 10)
 	case "g", "home":
-		b.offset = 0
+		b.move(0)
 	case "G", "end":
-		b.offset = 1 << 30
+		b.move(len(b.rows) - 1)
 	case "/":
 		m.filtering = true
 	case "esc":
@@ -209,7 +226,60 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	case "?":
 		m.help = !m.help
 	}
-	return nil // offsets are clamped in View
+	return nil
+}
+
+// move puts the cursor on a row, within the rows last drawn.
+func (b *box) move(to int) { b.cursor, b.key = max(min(to, len(b.rows)-1), 0), "" }
+
+// open opens what the cursor is on: a GitHub page or the terminal of an agent.
+func (m *Model) open() tea.Cmd {
+	b := m.boxes[m.focus]
+	if b.cursor >= len(b.rows) || b.rows[b.cursor].Key == "" {
+		m.message = "nothing to open on this line"
+		return nil
+	}
+	row := b.rows[b.cursor]
+	if row.Section != output.SecAgents {
+		open := m.d.OpenURL
+		return func() tea.Msg { return openedMsg{open(row.Key)} }
+	}
+	for _, a := range m.agents {
+		if a.ID == row.Key {
+			focus := m.d.Focus
+			return func() tea.Msg { return openedMsg{focus(a.PID)} }
+		}
+	}
+	return nil
+}
+
+// notify tells about the agents that started waiting for a permission since the
+// last tick. The sessions already waiting when kiu starts are on screen.
+func (m *Model) notify(before []model.Agent) tea.Cmd {
+	if m.d.Notify == nil {
+		return nil
+	}
+	waiting := func(a model.Agent) bool { return a.State == "needs_permission" && !a.Stale && !a.Disconnected }
+	told := map[string]time.Time{}
+	for _, a := range before {
+		if waiting(a) {
+			told[a.ID] = a.AskedAt
+		}
+	}
+	var cmds []tea.Cmd
+	send := m.d.Notify
+	for _, r := range output.Rows(model.Snapshot{Agents: m.agents}, m.d.Now()) {
+		for _, a := range m.agents {
+			if r.Section != output.SecAgents || r.Key != a.ID || !waiting(a) {
+				continue
+			}
+			if at, ok := told[a.ID]; !ok || !at.Equal(a.AskedAt) {
+				title, text := "kiu: "+r.Ref, strings.TrimPrefix(r.Title, "— ")
+				cmds = append(cmds, func() tea.Msg { return openedMsg{send(title, text)} })
+			}
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // moveFocus moves to the next or previous box on screen.
@@ -228,7 +298,7 @@ func (m *Model) moveFocus(step int) {
 
 func (m *Model) resetOffsets() {
 	for i := range m.boxes {
-		m.boxes[i].offset = 0
+		m.boxes[i].offset, m.boxes[i].cursor, m.boxes[i].key = 0, 0, ""
 	}
 }
 
@@ -505,6 +575,9 @@ func (m *Model) helpLine(w int) string {
 	if m.filtering {
 		return ansi.Truncate("filter: "+m.filter+"▌   enter keep · esc clear", w, "…")
 	}
+	if m.message != "" && !m.help {
+		return ansi.Truncate(m.message, w, "…")
+	}
 	var tabs []string
 	for i, v := range output.ViewNames {
 		label := fmt.Sprintf(" %d %s ", i+1, v)
@@ -514,7 +587,7 @@ func (m *Model) helpLine(w int) string {
 			tabs = append(tabs, dim.Render(label))
 		}
 	}
-	keys := "q quit · r refresh · tab box · ↑↓ scroll · / filter · ? help"
+	keys := "q quit · r refresh · tab box · ↑↓ move · enter open · / filter · ? help"
 	if m.filter != "" {
 		keys = "filter: " + m.filter + " (esc clears) · " + keys
 	}
@@ -528,7 +601,8 @@ func (m *Model) helpLine(w int) string {
 	full := []string{
 		"1 2 3 4    view: all, pull requests, agents, CI (also: kiu prs, kiu agents, kiu ci)",
 		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
-		"↑ ↓ j k    scroll · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
+		"enter      open the page on GitHub, or the terminal of the agent",
+		"↑ ↓ j k    move · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
 		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
 		"release / deploy shows the last run of deploy_workflow on main; set it in config.toml",
 	}
@@ -543,7 +617,17 @@ func (m *Model) helpLine(w int) string {
 func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	b := &m.boxes[i]
 	inner := max(h-2, 0)
-	b.offset = min(max(b.offset, 0), max(len(rows)-inner, 0))
+	b.rows = rows
+	if b.cursor > 0 && b.key != "" { // the cursor stays on its row; at the top it stays at the top
+		if at := slices.IndexFunc(rows, func(r output.Row) bool { return r.Key == b.key }); at >= 0 {
+			b.cursor = at
+		}
+	}
+	b.cursor = max(min(b.cursor, len(rows)-1), 0)
+	if b.cursor < len(rows) {
+		b.key = rows[b.cursor].Key
+	}
+	b.offset = min(max(b.offset, b.cursor-inner+1, 0), b.cursor, max(len(rows)-inner, 0))
 	visible := rows[b.offset:min(b.offset+inner, len(rows))]
 
 	focused := i == m.focus
@@ -555,7 +639,11 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	textW := max(w-4, 1)
 	var body []string
 	for j, cells := range output.FormatCells(visible, textW) {
-		body = append(body, edge+" "+paintCells(visible[j], cells)+" "+edge)
+		mark := " "
+		if focused && b.offset+j == b.cursor && b.key != "" {
+			mark = lipgloss.NewStyle().Foreground(b.accent).Bold(true).Render("›")
+		}
+		body = append(body, edge+mark+paintCells(visible[j], cells)+" "+edge)
 	}
 	blank := edge + strings.Repeat(" ", max(w-2, 0)) + edge
 	for len(body) < inner {

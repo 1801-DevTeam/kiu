@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0
+
+- **Enter opens the selected line**: the GitHub page of a pull request, job or deploy, or
+  the terminal of an agent (iTerm2, Terminal, tmux). `↑ ↓` now move a cursor.
+- **Notifications**: `notifications = true` in the config shows a desktop notification when
+  an agent asks for permission. Off by default.
+- **Disconnected sessions**: an agent whose terminal was closed or that crashed is shown as
+  disconnected instead of waiting forever. No new hook is needed; it works from the next
+  prompt of each session.
+- A screenshot and a table of hook compatibility in the README. The tests now run on macOS
+  too.
+
 ## v0.3.0
 
 - **Working alone**: `require_approval = false` in the config lets a pull request be ready

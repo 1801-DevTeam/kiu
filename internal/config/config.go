@@ -44,6 +44,7 @@ type Config struct {
 	ActiveDays      int
 	RepoLimit       int
 	RequireApproval bool // false: ready without an approval, for who works alone
+	Notifications   bool // desktop notification when an agent asks for permission
 	ApprovalRule    CommentRule
 }
 
@@ -132,6 +133,8 @@ func (c *Config) set(k string, v value) error {
 		return asInt(v, &c.RepoLimit)
 	case "runners":
 		return asBool(v, &c.Runners)
+	case "notifications":
+		return asBool(v, &c.Notifications)
 	case "require_approval":
 		return asBool(v, &c.RequireApproval)
 	case "approval_comment.enabled":

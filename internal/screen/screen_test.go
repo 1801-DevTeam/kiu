@@ -1,0 +1,384 @@
+package screen
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+
+	"github.com/1801-DevTeam/kiucli/internal/approval"
+	"github.com/1801-DevTeam/kiucli/internal/github"
+	"github.com/1801-DevTeam/kiucli/internal/model"
+)
+
+var t0 = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+
+func init() { lipgloss.SetColorProfile(termenv.Ascii) } // NO_COLOR: words carry the meaning
+
+func snap(prs int) model.Snapshot {
+	r := model.Repo{FullName: "acme/api", DefaultBranch: "main", PRStatus: model.Status{LastGood: t0},
+		Actions: model.Status{LastGood: t0},
+		Runs:    []model.Run{{Workflow: "CI", Branch: "main", Status: "in_progress", StartedAt: t0.Add(-53 * time.Minute)}},
+		Deploys: []model.Deploy{{Branch: "main", State: approval.DeployGreen, Status: model.Status{LastGood: t0}, UpdatedAt: t0.Add(-time.Hour)}}}
+	r.PullRequests = append(r.PullRequests, model.PullRequest{Repo: "acme/api", Number: 1, Title: "Ship the login page", Ready: true, UpdatedAt: t0})
+	for i := range prs {
+		r.PullRequests = append(r.PullRequests, model.PullRequest{Repo: "acme/api", Number: 100 + i,
+			Title: "A blocked change with a rather long title that must be cut " + strings.Repeat("and keeps going ", 10), NotReadyBecause: []string{"mergeable CONFLICTING", "checks failed"}, UpdatedAt: t0})
+	}
+	return model.Snapshot{GeneratedAt: t0, Repos: []model.Repo{r},
+		Runners: []model.Runners{{Scope: "acme", Status: model.Status{LastGood: t0}, Runners: []model.Runner{{Name: "r1", Online: true}}}}}
+}
+
+type fake struct {
+	mu       sync.Mutex
+	calls    int
+	sent     []tea.Msg
+	snap     model.Snapshot
+	release  chan struct{} // when set, Refresh waits for it
+	panicMsg string
+}
+
+func (f *fake) deps() Deps {
+	return Deps{
+		Refresh: func(ctx context.Context, progress func(github.Progress)) model.Snapshot {
+			f.mu.Lock()
+			f.calls++
+			f.mu.Unlock()
+			if f.panicMsg != "" {
+				panic(f.panicMsg)
+			}
+			if f.release != nil {
+				<-f.release
+			}
+			return f.snap
+		},
+		Interval: func() time.Duration { return time.Minute },
+		Agents: func(time.Time) ([]model.Agent, bool, string) {
+			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, true, ""
+		},
+		Now:  func() time.Time { return t0 },
+		Send: func(m tea.Msg) { f.mu.Lock(); f.sent = append(f.sent, m); f.mu.Unlock() },
+	}
+}
+
+func newModel(t *testing.T, f *fake, w, h int) *Model {
+	t.Helper()
+	m := New(context.Background(), f.deps(), "all")
+	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return m
+}
+
+// refresh runs the command start() returned and feeds the result back.
+func refresh(m *Model, cmd tea.Cmd) {
+	if cmd != nil {
+		m.Update(cmd())
+	}
+}
+
+func key(s string) tea.KeyMsg {
+	switch s {
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "ctrl+c":
+		return tea.KeyMsg{Type: tea.KeyCtrlC}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestViewFitsExactly(t *testing.T) {
+	for _, size := range [][2]int{{160, 40}, {120, 30}, {100, 24}, {80, 24}, {60, 40}, {40, 10}} {
+		f := &fake{snap: snap(30)}
+		m := newModel(t, f, size[0], size[1])
+		refresh(m, m.start())
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != size[1] {
+			t.Errorf("%v: %d lines", size, len(lines))
+		}
+		for i, l := range lines {
+			if w := ansi.StringWidth(l); w > size[0] {
+				t.Errorf("%v: line %d is %d cells: %q", size, i, w, l)
+			}
+		}
+	}
+}
+
+func TestViewContent(t *testing.T) {
+	f := &fake{snap: snap(3)}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	v := m.View()
+	for _, want := range []string{
+		"1 agents waiting", "1 ready to merge", "3 blocked", "1 running",
+		"╭─ Agents 1 ", "╭─ Ready to merge 1 ", "╭─ Pull requests 3 ", "╭─ Actions 1 ", "╭─ Runners 1 ", "╭─ Release / deploy 1 ",
+		"Claude · api  — waiting for your approval: Bash", "ready  acme/api#1", "failing  acme/api#100", "conflicts",
+		"running  acme/api  CI · main", "q quit",
+	} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view lacks %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "CI failed") {
+		t.Error("only one reason per PR")
+	}
+	if !strings.Contains(v, "…") {
+		t.Error("long titles must be cut with …")
+	}
+}
+
+func TestNarrowStacksAndTooSmall(t *testing.T) {
+	f := &fake{snap: snap(2)}
+	m := newModel(t, f, 80, 60)
+	refresh(m, m.start())
+	v := m.View()
+	// Stacked: Agents and Ready to merge are not on the same line.
+	for _, l := range strings.Split(v, "\n") {
+		if strings.Contains(l, "Agents") && strings.Contains(l, "Ready to merge") {
+			t.Errorf("narrow layout must stack: %q", l)
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 39, Height: 30})
+	if !strings.Contains(m.View(), "terminal too small") {
+		t.Error("too small not shown")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
+	if !strings.Contains(m.View(), "terminal too small") {
+		t.Error("too small (height) not shown")
+	}
+}
+
+func TestKeys(t *testing.T) {
+	f := &fake{snap: snap(40)}
+	m := newModel(t, f, 120, 30)
+	refresh(m, m.start())
+
+	if !isQuit(func() tea.Cmd { _, c := m.Update(key("q")); return c }()) {
+		t.Error("q must quit")
+	}
+	if !isQuit(func() tea.Cmd { _, c := m.Update(key("ctrl+c")); return c }()) {
+		t.Error("ctrl+c must quit")
+	}
+	m.Update(key("x")) // ignored
+
+	m.Update(key("tab"))
+	m.Update(key("tab"))
+	if m.focus != 2 {
+		t.Fatalf("focus = %d", m.focus)
+	}
+	m.View()
+	m.Update(key("down"))
+	m.Update(key("j"))
+	m.View()
+	if m.boxes[2].offset != 2 {
+		t.Errorf("offset = %d", m.boxes[2].offset)
+	}
+	m.Update(key("G"))
+	v := m.View()
+	if m.boxes[2].offset == 0 || !strings.Contains(v, "of 40") {
+		t.Errorf("G must scroll to the end, offset %d", m.boxes[2].offset)
+	}
+	m.Update(key("g"))
+	m.View()
+	if m.boxes[2].offset != 0 {
+		t.Error("g must go to the top")
+	}
+
+	// Filter.
+	m.Update(key("/"))
+	for _, r := range "#105" {
+		m.Update(key(string(r)))
+	}
+	m.Update(key("enter"))
+	v = m.View()
+	if !strings.Contains(v, "acme/api#105") || strings.Contains(v, "acme/api#104") || !strings.Contains(v, "filter: #105") {
+		t.Errorf("filter not applied:\n%s", v)
+	}
+	if !isQuit(func() tea.Cmd { _, c := m.Update(key("q")); return c }()) {
+		t.Error("q quits after the filter is kept")
+	}
+	m.Update(key("esc"))
+	if strings.Contains(m.View(), "filter:") {
+		t.Error("esc must clear the filter")
+	}
+
+	m.Update(key("?"))
+	if !strings.Contains(m.View(), "PgUp PgDn page") {
+		t.Error("? must show the full help")
+	}
+}
+
+func TestRefreshInBackground(t *testing.T) {
+	f := &fake{snap: snap(1), release: make(chan struct{})}
+	m := newModel(t, f, 120, 30)
+	cmd := m.start()
+	done := make(chan tea.Msg)
+	go func() { done <- cmd() }()
+
+	// While the refresh is running, keys still work and r starts nothing new.
+	if _, c := m.Update(key("r")); c != nil {
+		t.Error("second r during a refresh must not start another")
+	}
+	m.Update(key("tab"))
+	if m.focus != 1 || !strings.Contains(m.View(), "refreshing") {
+		t.Error("keys must work during a refresh")
+	}
+	// A partial snapshot is shown while reading.
+	part := snap(1)
+	part.Partial = true
+	m.Update(progressMsg{Stage: "repositories", Done: 2, Total: 5, Partial: &part})
+	if v := m.View(); !strings.Contains(v, "checking") || !strings.Contains(v, "reading Actions 2/5") {
+		t.Errorf("partial view:\n%s", v)
+	}
+
+	close(f.release)
+	m.Update(<-done)
+	if f.calls != 1 || m.refreshing || !strings.Contains(m.View(), "refreshed 0s ago") {
+		t.Errorf("calls %d refreshing %v", f.calls, m.refreshing)
+	}
+
+	// The next refresh starts on a tick once the interval has passed.
+	m.next = t0.Add(-time.Second)
+	_, c := m.Update(tickMsg(t0))
+	if c == nil || !m.refreshing {
+		t.Error("tick after the interval must start a refresh")
+	}
+}
+
+func TestPanickingRefreshKeepsData(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	m := newModel(t, f, 120, 30)
+	refresh(m, m.start())
+	f.panicMsg = "boom"
+	refresh(m, m.start())
+	v := m.View()
+	if !strings.Contains(v, "refresh failed: boom") || !strings.Contains(v, "acme/api#1") {
+		t.Errorf("panic must keep data and show the error:\n%s", v)
+	}
+	if m.refreshing {
+		t.Error("refresh flag left on")
+	}
+}
+
+func TestProgressAfterResultIgnored(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	m := newModel(t, f, 120, 30)
+	refresh(m, m.start())
+	part := snap(1)
+	part.Partial = true
+	m.Update(progressMsg{Stage: "repositories", Partial: &part})
+	if strings.Contains(m.View(), "checking") {
+		t.Error("a late progress message must not replace complete data")
+	}
+}
+
+func TestFit(t *testing.T) {
+	h := []int{10, 50, 8}
+	fit(h, 30, 1)
+	if h[0]+h[1]+h[2] != 30 {
+		t.Errorf("heights %v", h)
+	}
+	h = []int{3, 3, 3}
+	fit(h, 20, 1)
+	if h[1] != 14 {
+		t.Errorf("grow: %v", h)
+	}
+}
+
+func TestViewKeys(t *testing.T) {
+	f := &fake{snap: snap(2)}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	for key_, want := range map[string][]string{
+		"2": {"Agents", "Ready to merge", "Pull requests"},
+		"3": {"Agents"},
+		"4": {"Agents", "Actions", "Runners", "Release / deploy"},
+		"1": {"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"},
+	} {
+		m.Update(key(key_))
+		v := m.View()
+		for _, title := range []string{"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"} {
+			if strings.Contains(v, "╭─ "+title+" ") != slices.Contains(want, title) {
+				t.Errorf("view %s, box %s:\n%s", key_, title, v)
+			}
+		}
+		// tab only visits boxes on screen
+		for range 8 {
+			m.Update(key("tab"))
+			if !slices.Contains(m.visible, m.focus) {
+				t.Errorf("view %s: focus %d not visible", key_, m.focus)
+			}
+		}
+	}
+}
+
+func TestNoDeployBoxWhenNothingTracked(t *testing.T) {
+	sn := snap(1)
+	sn.Repos[0].Deploys = nil
+	f := &fake{snap: sn}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	if strings.Contains(m.View(), "Release / deploy") {
+		t.Error("the release/deploy box must be hidden when empty")
+	}
+}
+
+func TestSmallScreenShowsAgentsAndFocusedBox(t *testing.T) {
+	f := &fake{snap: snap(5)}
+	m := newModel(t, f, 80, 19) // narrow: 6 stacked boxes need 18 rows plus header and help
+	refresh(m, m.start())
+	m.focus = 5
+	v := m.View()
+	lines := strings.Split(v, "\n")
+	if len(lines) != 19 || !strings.Contains(v, "Release / deploy") || !strings.Contains(v, "Agents 1") || strings.Contains(v, "Actions") {
+		t.Errorf("want the agents box and the focused box:\n%s", v)
+	}
+	m.Update(key("?"))
+	m.refreshErr = "GitHub: the GitHub CLI (gh) was not found"
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	v = m.View()
+	if n := len(strings.Split(v, "\n")); n != 10 || !strings.Contains(v, "╭─") || strings.Contains(v, "too small") {
+		t.Errorf("40x10 with help and an error must still show a box:\n%s", v)
+	}
+}
+
+func TestHeaderKeepsStateWhenNarrow(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	m := newModel(t, f, 80, 30)
+	refresh(m, m.start())
+	m.snap.RateLimit = model.RateLimit{Remaining: 4000, Limit: 5000, GraphQLRemaining: 4900, GraphQLLimit: 5000}
+	head := strings.Split(m.View(), "\n")[0]
+	if !strings.Contains(head, "refreshed") || !strings.Contains(head, "1 running") {
+		t.Errorf("header at 80 columns: %q", head)
+	}
+}
+
+func TestNoRunnersBoxWithoutSelfHosted(t *testing.T) {
+	sn := snap(1)
+	sn.Runners = []model.Runners{{Scope: "acme", Status: model.Status{LastGood: t0}, NoAccess: true}}
+	f := &fake{snap: sn}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	if v := m.View(); strings.Contains(v, "Runners") || !strings.Contains(v, "Actions") {
+		t.Errorf("runners box must be hidden without self-hosted runners:\n%s", v)
+	}
+}

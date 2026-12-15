@@ -4,22 +4,62 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** early development. The plan is in [`.planning/PLAN.md`](.planning/PLAN.md).
+**Status:** early development.
 
 ## Privacy
 
 `kiu` runs entirely on your machine. It opens no network connection of its own: GitHub
 data comes only from your installed [GitHub CLI](https://cli.github.com) (`gh api`,
 read-only calls, with your existing `gh` login). No telemetry, no update check. CI fails
-if any package imports a networking library.
+if any package, dependencies included, imports a networking library (`net`, `net/http`,
+`crypto/tls`, ...); only the pure parsers `net/url` and `net/netip` are allowed.
 
 ## Try it
 
 ```sh
 go build -o kiu ./cmd/kiu
-./kiu --once     # plain-text snapshot
-./kiu --json     # the same snapshot as JSON
+./kiu            # live screen
+./kiu prs        # only pull requests (views: all, prs, agents, ci)
+./kiu --once     # plain-text snapshot (progress on stderr when it is a terminal)
+./kiu agents --once
+./kiu --json     # the whole snapshot as JSON
 ```
+
+## The live screen
+
+What needs you comes first: **Agents** waiting for an answer and pull requests
+**Ready to merge**. Then the other **Pull requests**, each with one reason it is
+blocked (`conflicts`, `CI failed`, `needs approval`, ...), and Dependabot updates folded
+into one line per repository. At the bottom, **Actions** (running and queued jobs),
+**Runners** and **Release / deploy** side by side (stacked on terminals narrower than
+100 columns).
+
+- **Runners** lists self-hosted runners only: GitHub-hosted ones cannot be listed, and
+  reading self-hosted ones needs admin access. The box is hidden when there are none
+  or access is denied; `runners = false` in the config skips them entirely.
+- **Release / deploy** shows, per repository, the last run of your deploy workflow on
+  the default branch. It appears once `deploy_workflow` is set (a workflow file name
+  such as `deploy.yml`); the same state is part of the ready-to-merge rule.
+
+Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`. Pass one
+as an argument (`kiu prs`, also with `--once`) or press `1`–`4` in the live screen.
+
+Every row starts with a status word, so colour is never the only signal: `ready`
+(green), `blocked` (amber), `failing` (red), `running` (blue), dimmed for low-priority
+or stale items. Colours read on dark and light backgrounds; `NO_COLOR=1` turns them off.
+
+GitHub is read every `refresh_seconds` in the background (at most 4 `gh` processes at
+once); the screen fills in as the data arrives. Agents are re-read every 2 seconds.
+
+| Key | Action |
+|-----|--------|
+| `1` `2` `3` `4` | view: all, pull requests, agents, CI |
+| `q`, `ctrl+c` | quit |
+| `r` | refresh now |
+| `tab`, `shift+tab` | next / previous box |
+| `↑ ↓`, `j k`, `PgUp PgDn`, `g G` | scroll the focused box |
+| `/` | filter every box (`enter` keeps it, `esc` clears it) |
+| `?` | full help |
 
 Optional configuration: `$XDG_CONFIG_HOME/kiu/config.toml` (default
 `~/.config/kiu/config.toml`):
@@ -51,6 +91,21 @@ reject = "APPROVED: no"
 on you. Add it as a hook; it always exits 0, prints nothing and never answers a
 permission request, so it cannot change what the agent does.
 
+`kiu hook install --print` prints the settings below with the full path of your `kiu`
+binary, ready to paste. It does not change any file.
+
+The Agents box is always on screen, first, in every view. Each line reads as a sentence,
+with how long the agent has been waiting:
+
+```
+Claude · kiucli  — waiting for your approval: Bash   4m
+Codex · web-app  — waiting for your answer           9m
+Claude · flows   — finished, your turn               1h
+```
+
+Permission requests come first, in the strongest colour. The name is the project folder
+and the agent; several sessions in one folder get a short id suffix.
+
 **Claude Code** — in `~/.claude/settings.json`:
 
 ```json
@@ -73,7 +128,8 @@ notify = ["kiu", "hook", "codex"]
 
 and in `~/.codex/hooks.json` (same format as Claude Code's `hooks` object), for
 permission requests and session state: `PermissionRequest`, `UserPromptSubmit`, `Stop`
-and `SessionEnd`, each running `kiu hook codex`.
+and `SessionEnd`, each running `kiu hook codex`. Codex runs new hooks only after you
+approve them with `/hooks`.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session

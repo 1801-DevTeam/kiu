@@ -37,6 +37,7 @@ type Config struct {
 	Exclude        []string
 	DeployWorkflow string // workflow file name, e.g. "deploy.yml"; empty disables deploys
 	RunnerRepos    []string
+	Runners        bool // read self-hosted runners; false skips them entirely
 	Refresh        time.Duration
 	StaleAfter     time.Duration
 	RequestBudget  int
@@ -48,6 +49,7 @@ type Config struct {
 // Default returns the configuration used when no file exists.
 func Default() Config {
 	return Config{
+		Runners:       true,
 		Refresh:       60 * time.Second,
 		StaleAfter:    12 * time.Hour,
 		RequestBudget: 60,
@@ -126,13 +128,10 @@ func (c *Config) set(k string, v value) error {
 		return asInt(v, &c.ActiveDays)
 	case "repo_limit":
 		return asInt(v, &c.RepoLimit)
+	case "runners":
+		return asBool(v, &c.Runners)
 	case "approval_comment.enabled":
-		b, ok := v.(bool)
-		if !ok {
-			return errors.New("expected true or false")
-		}
-		c.ApprovalRule.Enabled = b
-		return nil
+		return asBool(v, &c.ApprovalRule.Enabled)
 	case "approval_comment.authors":
 		return asStrings(v, &c.ApprovalRule.Authors)
 	case "approval_comment.sha_pattern":
@@ -251,5 +250,14 @@ func asDuration(v value, unit time.Duration, dst *time.Duration) error {
 		return errors.New("out of range")
 	}
 	*dst = time.Duration(n) * unit
+	return nil
+}
+
+func asBool(v any, dst *bool) error {
+	b, ok := v.(bool)
+	if !ok {
+		return errors.New("expected true or false")
+	}
+	*dst = b
 	return nil
 }

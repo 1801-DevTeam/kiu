@@ -53,11 +53,15 @@ type Client struct {
 	exec    Executor
 	bin     string
 	timeout time.Duration
+	slots   chan struct{} // limits gh processes running at once
 }
+
+// MaxParallel is the most gh processes kiu runs at the same time.
+const MaxParallel = 4
 
 // New returns a client that gives each call the given timeout.
 func New(e Executor, timeout time.Duration) *Client {
-	return &Client{exec: e, timeout: timeout}
+	return &Client{exec: e, timeout: timeout, slots: make(chan struct{}, MaxParallel)}
 }
 
 // Check verifies that gh is installed and logged in.
@@ -165,6 +169,12 @@ func (c *Client) GraphQL(ctx context.Context, q Query, vars map[string]any) (Res
 func (c *Client) run(ctx context.Context, args []string) (Response, error) {
 	if c.bin == "" {
 		return Response{}, errors.New("gh not checked; call Check first")
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return Response{}, ctx.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()

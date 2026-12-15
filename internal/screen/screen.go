@@ -1,0 +1,631 @@
+// Package screen is kiu's live full-screen view, built on Bubble Tea.
+package screen
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/1801-DevTeam/kiucli/internal/github"
+	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiucli/internal/output"
+)
+
+const (
+	minWidth  = 40
+	minHeight = 10
+	wideMin   = 100 // below this, boxes stack
+	minBox    = 3   // border + one row
+	tickEvery = 2 * time.Second
+)
+
+// Deps is what the model needs from outside; main wires GitHub and the
+// agents directory, tests wire fakes.
+type Deps struct {
+	// Refresh reads GitHub. It runs in the background, one at a time.
+	Refresh func(ctx context.Context, progress func(github.Progress)) model.Snapshot
+	// Interval is the delay after a refresh before the next one.
+	Interval func() time.Duration
+	Agents   func(now time.Time) ([]model.Agent, bool, string) // sessions, hooks seen, error
+	Now      func() time.Time
+	// Send delivers messages from the background refresh (Program.Send).
+	Send func(tea.Msg)
+}
+
+type (
+	tickMsg     time.Time
+	progressMsg github.Progress
+	resultMsg   struct {
+		snap model.Snapshot
+		err  string // a panic in the refresh
+	}
+)
+
+// box is one titled panel showing the rows of some sections.
+type box struct {
+	title    string
+	sections []string
+	accent   lipgloss.AdaptiveColor
+	offset   int
+}
+
+// Model is the Bubble Tea model of the screen.
+type Model struct {
+	d   Deps
+	ctx context.Context
+
+	width, height int
+	snap          model.Snapshot // last complete refresh
+	partial       *model.Snapshot
+	progress      github.Progress
+	refreshing    bool
+	refreshErr    string
+	refreshedAt   time.Time
+	next          time.Time
+	agents        []model.Agent
+	agentsErr     string
+	hooksSeen     bool
+
+	boxes     []box
+	focus     int
+	filter    string
+	filtering bool
+	help      bool
+	view      string
+	visible   []int // boxes on screen in the current view, in focus order
+}
+
+// New returns the model; ctx cancels a running refresh when the screen closes.
+func New(ctx context.Context, d Deps, view string) *Model {
+	if _, ok := output.Views[view]; !ok {
+		view = "all"
+	}
+	m := &Model{d: d, ctx: ctx, view: view, boxes: []box{
+		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple},
+		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood},
+		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning},
+		{title: "Actions", sections: []string{output.SecActions}, accent: colOrange},
+		{title: "Runners", sections: []string{output.SecRunners}, accent: colTeal},
+		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink},
+	}}
+	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
+	m.agents, m.hooksSeen, m.agentsErr = d.Agents(d.Now())
+	return m
+}
+
+// Init starts the first refresh and the 2-second tick.
+func (m *Model) Init() tea.Cmd { return tea.Batch(m.start(), tick()) }
+
+func tick() tea.Cmd {
+	return tea.Tick(tickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// start runs a refresh in the background unless one is running.
+func (m *Model) start() tea.Cmd {
+	if m.refreshing {
+		return nil
+	}
+	m.refreshing, m.partial, m.progress = true, nil, github.Progress{}
+	ctx, refresh, send := m.ctx, m.d.Refresh, m.d.Send
+	return func() (msg tea.Msg) {
+		defer func() {
+			if p := recover(); p != nil {
+				msg = resultMsg{err: fmt.Sprintf("refresh failed: %v", p)}
+			}
+		}()
+		return resultMsg{snap: refresh(ctx, func(p github.Progress) { send(progressMsg(p)) })}
+	}
+}
+
+// Update handles one message.
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case tea.KeyMsg:
+		return m, m.key(msg)
+	case tickMsg:
+		m.agents, m.hooksSeen, m.agentsErr = m.d.Agents(m.d.Now())
+		cmds := []tea.Cmd{tick()}
+		if !m.refreshing && !m.d.Now().Before(m.next) {
+			cmds = append(cmds, m.start())
+		}
+		return m, tea.Batch(cmds...)
+	case progressMsg:
+		if m.refreshing {
+			m.progress = github.Progress(msg)
+			if msg.Partial != nil {
+				m.partial = msg.Partial
+			}
+		}
+	case resultMsg:
+		m.refreshing, m.partial, m.refreshErr = false, nil, msg.err
+		if msg.err == "" {
+			m.snap, m.refreshedAt = msg.snap, m.d.Now()
+		}
+		m.next = m.d.Now().Add(m.d.Interval())
+	}
+	return m, nil
+}
+
+func (m *Model) key(k tea.KeyMsg) tea.Cmd {
+	if m.filtering {
+		switch k.Type {
+		case tea.KeyEnter:
+			m.filtering = false
+		case tea.KeyEsc:
+			m.filtering, m.filter = false, ""
+		case tea.KeyBackspace:
+			if r := []rune(m.filter); len(r) > 0 {
+				m.filter = string(r[:len(r)-1])
+			}
+		case tea.KeyCtrlC:
+			return tea.Quit
+		case tea.KeyRunes, tea.KeySpace:
+			m.filter += output.Sanitize(string(k.Runes))
+		}
+		m.resetOffsets()
+		return nil
+	}
+	b := &m.boxes[m.focus]
+	if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] >= '1' && int(k.Runes[0]-'1') < len(output.ViewNames) {
+		m.view = output.ViewNames[k.Runes[0]-'1']
+		m.resetOffsets()
+		return nil // the focus moves to a visible box in View
+	}
+	switch k.String() {
+	case "q", "ctrl+c":
+		return tea.Quit
+	case "r":
+		return m.start()
+	case "tab":
+		m.moveFocus(1)
+	case "shift+tab":
+		m.moveFocus(-1)
+	case "down", "j":
+		b.offset++
+	case "up", "k":
+		b.offset--
+	case "pgdown":
+		b.offset += 10
+	case "pgup":
+		b.offset -= 10
+	case "g", "home":
+		b.offset = 0
+	case "G", "end":
+		b.offset = 1 << 30
+	case "/":
+		m.filtering = true
+	case "esc":
+		m.filter = ""
+		m.resetOffsets()
+	case "?":
+		m.help = !m.help
+	}
+	return nil // offsets are clamped in View
+}
+
+// moveFocus moves to the next or previous box on screen.
+func (m *Model) moveFocus(step int) {
+	if len(m.visible) == 0 {
+		return
+	}
+	at := 0
+	for i, b := range m.visible {
+		if b == m.focus {
+			at = i
+		}
+	}
+	m.focus = m.visible[(at+step+len(m.visible))%len(m.visible)]
+}
+
+func (m *Model) resetOffsets() {
+	for i := range m.boxes {
+		m.boxes[i].offset = 0
+	}
+}
+
+// Palette: GitHub Primer colours, readable on light and dark backgrounds.
+var (
+	colAlert   = lipgloss.AdaptiveColor{Light: "#cf222e", Dark: "#f85149"}
+	colWarn    = lipgloss.AdaptiveColor{Light: "#9a6700", Dark: "#d29922"}
+	colGood    = lipgloss.AdaptiveColor{Light: "#1a7f37", Dark: "#3fb950"}
+	colRunning = lipgloss.AdaptiveColor{Light: "#0969da", Dark: "#58a6ff"}
+	colDim     = lipgloss.AdaptiveColor{Light: "#59636e", Dark: "#9198a1"}
+	colPurple  = lipgloss.AdaptiveColor{Light: "#8250df", Dark: "#bc8cff"}
+	colOrange  = lipgloss.AdaptiveColor{Light: "#bc4c00", Dark: "#f0883e"}
+	colTeal    = lipgloss.AdaptiveColor{Light: "#1b7c83", Dark: "#39c5cf"}
+	colPink    = lipgloss.AdaptiveColor{Light: "#bf3989", Dark: "#f778ba"}
+	colOnTitle = lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#0d1117"} // text on an accent
+
+	toneColor = map[output.Tone]lipgloss.TerminalColor{
+		output.Alert: colAlert, output.Warn: colWarn, output.Good: colGood,
+		output.Running: colRunning, output.Dim: colDim,
+	}
+	bold = lipgloss.NewStyle().Bold(true)
+)
+
+// View draws the whole screen, exactly width × height cells.
+func (m *Model) View() string {
+	w, h := m.width, m.height
+	if w == 0 || h == 0 {
+		return "" // before the first WindowSizeMsg
+	}
+	if w < minWidth || h < minHeight {
+		return ansi.Truncate("terminal too small", w, "…")
+	}
+
+	s := m.snap
+	if m.partial != nil {
+		s = *m.partial
+	}
+	s.Agents, s.HooksSeen, s.AgentsError = m.agents, m.hooksSeen, m.agentsErr
+	now := m.d.Now()
+	rows := output.Rows(s, now)
+	if m.refreshErr != "" {
+		rows = append([]output.Row{{Section: output.SecNotice, Tone: output.Alert, Title: output.Sanitize(m.refreshErr)}}, rows...)
+	}
+	if m.filter != "" {
+		f := strings.ToLower(m.filter)
+		kept := rows[:0:0]
+		for _, r := range rows {
+			if r.Section == output.SecNotice ||
+				strings.Contains(strings.ToLower(r.Status+" "+r.Ref+" "+r.Title+" "+r.Reason), f) {
+				kept = append(kept, r)
+			}
+		}
+		rows = kept
+	}
+	content := make([][]output.Row, len(m.boxes))
+	var notices []output.Row
+	for _, r := range rows {
+		if r.Section == output.SecNotice {
+			notices = append(notices, r)
+			continue
+		}
+		for i, b := range m.boxes {
+			for _, sec := range b.sections {
+				if r.Section == sec {
+					content[i] = append(content[i], r)
+				}
+			}
+		}
+	}
+
+	// Fixed parts: header, notices (at most 2 lines), help.
+	top := []string{m.header(s, now, w)}
+	for i, n := range notices {
+		if i == 2 {
+			break
+		}
+		top = append(top, paintCells(n, output.FormatCells([]output.Row{n}, w)[0]))
+	}
+	help := m.helpLine(w)
+	bodyH := h - len(top) - lipgloss.Height(help)
+	if bodyH < minBox && m.help { // the full help gives way to the boxes
+		help = strings.Split(help, "\n")[lipgloss.Height(help)-1]
+		bodyH = h - len(top) - 1
+	}
+	for bodyH < minBox && len(top) > 1 { // then the notices, last first
+		top = top[:len(top)-1]
+		bodyH++
+	}
+	if bodyH < minBox {
+		return strings.Join(append(top[:1], ansi.Truncate("terminal too small", w, "…")), "\n")
+	}
+
+	layout := m.layout(w, content)
+	m.visible = m.visible[:0]
+	for _, line := range layout {
+		m.visible = append(m.visible, line...)
+	}
+	if !contains(m.visible, m.focus) {
+		m.focus = m.visible[0]
+	}
+
+	heights := make([]int, len(layout))
+	need := 0
+	grow := 0
+	for i, line := range layout {
+		for _, bi := range line {
+			heights[i] = max(heights[i], len(content[bi])+2)
+		}
+		heights[i] = max(heights[i], minBox)
+		if heights[i] > heights[grow] {
+			grow = i
+		}
+		need += minBox
+	}
+	if need > bodyH {
+		// Not every box fits even at its minimum: show the focused one, under
+		// the agents box when there is room for both, since agents stay in sight.
+		layout, heights = [][]int{{m.focus}}, []int{bodyH}
+		if m.focus != 0 && bodyH >= 2*minBox {
+			top := min(max(len(content[0])+2, minBox), bodyH-minBox)
+			layout, heights = [][]int{{0}, {m.focus}}, []int{top, bodyH - top}
+		}
+	} else {
+		fit(heights, bodyH, grow)
+	}
+
+	out := top
+	for i, line := range layout {
+		widths := split(w, len(line))
+		var cells []string
+		for j, bi := range line {
+			cells = append(cells, m.box(bi, content[bi], widths[j], heights[i]))
+		}
+		out = append(out, lipgloss.JoinHorizontal(lipgloss.Top, cells...))
+	}
+	out = append(out, help)
+	return strings.Join(out, "\n")
+}
+
+// layout returns the rows of boxes for the current view and width. The
+// runners and release/deploy boxes are left out when they have nothing to show.
+func (m *Model) layout(w int, content [][]output.Row) [][]int {
+	var layout [][]int
+	switch m.view {
+	case "prs":
+		layout = [][]int{{0, 1}, {2}}
+	case "agents":
+		layout = [][]int{{0}}
+	case "ci":
+		layout = [][]int{{0}, {3}, {4, 5}}
+	default:
+		layout = [][]int{{0, 1}, {2}, {3, 4, 5}}
+	}
+	if w < wideMin { // narrow: every box on its own row
+		var flat [][]int
+		for _, line := range layout {
+			for _, b := range line {
+				flat = append(flat, []int{b})
+			}
+		}
+		layout = flat
+	}
+	var out [][]int
+	for _, line := range layout {
+		var kept []int
+		for _, b := range line {
+			if (b == 4 || b == 5) && len(content[b]) == 0 { // runners, release/deploy
+				continue
+			}
+			kept = append(kept, b)
+		}
+		if len(kept) > 0 {
+			out = append(out, kept)
+		}
+	}
+	return out
+}
+
+func contains(list []int, x int) bool {
+	for _, v := range list {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+// fit makes the heights add up to total: it shrinks the tallest rows down to
+// minBox, then gives the space left to row grow. The caller checks that
+// len(heights)*minBox <= total.
+func fit(heights []int, total, grow int) {
+	sum := func() int {
+		n := 0
+		for _, x := range heights {
+			n += x
+		}
+		return n
+	}
+	for sum() > total {
+		tallest := 0
+		for i, x := range heights {
+			if x > heights[tallest] {
+				tallest = i
+			}
+		}
+		if heights[tallest] <= minBox {
+			break
+		}
+		heights[tallest]--
+	}
+	if d := total - sum(); d > 0 {
+		heights[grow] += d
+	}
+}
+
+// split divides width into n columns that add up to width.
+func split(width, n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = width / n
+	}
+	out[n-1] += width - (width/n)*n
+	return out
+}
+
+// header shows the totals on the left and quota and refresh state on the
+// right. When the line is too narrow it drops, in order: the quota, the long
+// labels, the refresh state.
+func (m *Model) header(s model.Snapshot, now time.Time, w int) string {
+	sum := output.Summarise(s)
+	state := ""
+	switch {
+	case m.refreshing && m.progress.Stage == "owners":
+		state = fmt.Sprintf("reading pull requests %d/%d", m.progress.Done, m.progress.Total)
+	case m.refreshing && m.progress.Stage == "repositories":
+		state = fmt.Sprintf("reading Actions %d/%d", m.progress.Done, m.progress.Total)
+	case m.refreshing:
+		state = "refreshing…"
+	case !m.refreshedAt.IsZero():
+		state = "refreshed " + ago(now.Sub(m.refreshedAt)) + " ago"
+	}
+	long := []string{"agents waiting", "ready to merge", "blocked", "running"}
+	short := []string{"waiting", "ready", "blocked", "running"}
+	quota := output.Quota(s)
+	for _, try := range []struct {
+		labels []string
+		right  string
+	}{
+		{long, strings.TrimPrefix(quota+" · "+state, " · ")},
+		{long, state},
+		{short, state},
+		{short, ""},
+	} {
+		left := bold.Render("kiu") + "  " + strings.Join([]string{
+			count(sum.Waiting, try.labels[0], colAlert),
+			count(sum.Ready, try.labels[1], colGood),
+			count(sum.Blocked, try.labels[2], colWarn),
+			count(sum.Running, try.labels[3], colRunning),
+		}, "  ")
+		right := strings.TrimSuffix(try.right, " · ")
+		gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+		if gap >= 2 {
+			return left + strings.Repeat(" ", gap) + lipgloss.NewStyle().Foreground(colDim).Render(right)
+		}
+	}
+	return ansi.Truncate(fmt.Sprintf("kiu %d/%d/%d/%d", sum.Waiting, sum.Ready, sum.Blocked, sum.Running), w, "…")
+}
+
+func count(n int, label string, c lipgloss.TerminalColor) string {
+	st := lipgloss.NewStyle().Foreground(colDim)
+	if n > 0 {
+		st = lipgloss.NewStyle().Foreground(c).Bold(true)
+	}
+	return st.Render(fmt.Sprintf("%d %s", n, label))
+}
+
+// helpLine shows the views (the current one highlighted) and the keys.
+func (m *Model) helpLine(w int) string {
+	dim := lipgloss.NewStyle().Foreground(colDim)
+	if m.filtering {
+		return ansi.Truncate("filter: "+m.filter+"▌   enter keep · esc clear", w, "…")
+	}
+	var tabs []string
+	for i, v := range output.ViewNames {
+		label := fmt.Sprintf(" %d %s ", i+1, v)
+		if v == m.view {
+			tabs = append(tabs, lipgloss.NewStyle().Bold(true).Reverse(true).Render(label))
+		} else {
+			tabs = append(tabs, dim.Render(label))
+		}
+	}
+	keys := "q quit · r refresh · tab box · ↑↓ scroll · / filter · ? help"
+	if m.filter != "" {
+		keys = "filter: " + m.filter + " (esc clears) · " + keys
+	}
+	line := strings.Join(tabs, "") + "  " + dim.Render(keys)
+	if lipgloss.Width(line) > w {
+		line = ansi.Truncate(line, w, "…")
+	}
+	if !m.help {
+		return line
+	}
+	full := []string{
+		"1 2 3 4    view: all, pull requests, agents, CI (also: kiu prs, kiu agents, kiu ci)",
+		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
+		"↑ ↓ j k    scroll · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
+		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
+		"release / deploy shows the last run of deploy_workflow on main; set it in config.toml",
+	}
+	for i := range full {
+		full[i] = dim.Render(ansi.Truncate(full[i], w, "…"))
+	}
+	return strings.Join(append(full, line), "\n")
+}
+
+// box draws one panel of exactly w × h cells, the title in the top border
+// and the scroll position in the bottom one.
+func (m *Model) box(i int, rows []output.Row, w, h int) string {
+	b := &m.boxes[i]
+	inner := max(h-2, 0)
+	b.offset = min(max(b.offset, 0), max(len(rows)-inner, 0))
+	visible := rows[b.offset:min(b.offset+inner, len(rows))]
+
+	focused := i == m.focus
+	border := lipgloss.NewStyle().Foreground(b.accent)
+	if !focused {
+		border = border.Faint(true)
+	}
+	edge := border.Render("│")
+	textW := max(w-4, 1)
+	var body []string
+	for j, cells := range output.FormatCells(visible, textW) {
+		body = append(body, edge+" "+paintCells(visible[j], cells)+" "+edge)
+	}
+	blank := edge + strings.Repeat(" ", max(w-2, 0)) + edge
+	for len(body) < inner {
+		body = append(body, blank)
+	}
+
+	items := 0
+	for _, r := range rows {
+		if r.Status != "" || r.Ref != "" { // notes are not counted
+			items++
+		}
+	}
+	title := ansi.Truncate(fmt.Sprintf(" %s %d ", b.title, items), max(w-4, 0), "…")
+	titleStyle := lipgloss.NewStyle().Foreground(b.accent).Bold(true)
+	if focused {
+		titleStyle = lipgloss.NewStyle().Background(b.accent).Foreground(colOnTitle).Bold(true)
+	}
+	top := border.Render("╭─") + titleStyle.Render(title) +
+		border.Render(strings.Repeat("─", max(w-3-ansi.StringWidth(title), 0))+"╮")
+	pos := ""
+	if len(rows) > inner && inner > 0 {
+		pos = fmt.Sprintf(" %d–%d of %d ", b.offset+1, b.offset+len(visible), len(rows))
+	}
+	fill := max(w-3-ansi.StringWidth(pos), 0)
+	bottom := border.Render("╰"+strings.Repeat("─", fill)) + lipgloss.NewStyle().Foreground(b.accent).Render(pos) + border.Render("─╯")
+	if pos == "" {
+		bottom = border.Render("╰" + strings.Repeat("─", max(w-2, 0)) + "╯")
+	}
+	return strings.Join(append(append([]string{top}, body...), bottom), "\n")
+}
+
+// paintCells colours a formatted row so the eye finds the state: the status
+// word (bold) and the reason in the tone's colour, the reference bold, the
+// age dimmed, the title plain. Dimmed rows are dimmed whole.
+func paintCells(r output.Row, cells []output.Cell) string {
+	tone, hasTone := toneColor[r.Tone]
+	dim := lipgloss.NewStyle().Foreground(colDim)
+	parts := make([]string, len(cells))
+	for i, c := range cells {
+		st := lipgloss.NewStyle()
+		switch {
+		case r.Tone == output.Dim:
+			st = dim
+		case c.Kind == output.KStatus && hasTone:
+			st = st.Foreground(tone).Bold(true)
+		case (c.Kind == output.KReason || c.Kind == output.KNote || (c.Kind == output.KTitle && r.Section == output.SecAgents)) && hasTone:
+			if r.Tone == output.Alert { // a permission request is the strongest signal on screen
+				st = st.Bold(true)
+			}
+			st = st.Foreground(tone)
+		case c.Kind == output.KRef:
+			st = st.Bold(true)
+		case c.Kind == output.KAge:
+			st = dim
+		}
+		parts[i] = st.Render(c.Text)
+	}
+	return strings.Join(parts, "  ")
+}
+
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%dh", int(d/time.Hour))
+}

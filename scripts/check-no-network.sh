@@ -4,11 +4,20 @@
 # is reached only through the user's `gh` command.
 set -eu
 
-forbidden='^(net|net/http|net/http/.*|net/rpc|net/rpc/.*|net/smtp|net/mail|net/textproto|net/netip|crypto/tls|crypto/tls/.*|golang\.org/x/net(/.*)?|vendor/golang\.org/x/net(/.*)?)$'
+# net/url and net/netip are not listed: they only parse URLs and IP addresses
+# and open nothing. The terminal libraries reach them through URL parsing
+# (as does the standard text/template). Everything that can open a connection
+# (net itself, http, rpc, smtp, tls, x/net) stays forbidden.
+forbidden='^(net|net/http|net/http/.*|net/rpc|net/rpc/.*|net/smtp|net/mail|net/textproto|crypto/tls|crypto/tls/.*|golang\.org/x/net(/.*)?|vendor/golang\.org/x/net(/.*)?)$'
 
 found=0
-for pkg in $(go list ./...); do
-  hits=$(go list -deps "$pkg" | grep -E "$forbidden" || true)
+# Each `go list` runs on its own (set -e stops on a failure), so a broken
+# dependency graph fails the check instead of passing it empty.
+pkgs=$(go list ./...)
+[ -n "$pkgs" ] || { echo "no packages found" >&2; exit 1; }
+for pkg in $pkgs; do
+  deps=$(go list -deps "$pkg")
+  hits=$(printf '%s\n' "$deps" | grep -E "$forbidden" || true)
   if [ -n "$hits" ]; then
     echo "network package reachable from $pkg:" >&2
     echo "$hits" | sed 's/^/  /' >&2
@@ -16,7 +25,8 @@ for pkg in $(go list ./...); do
   fi
 done
 # Test packages too: tests must not touch the network either.
-hits=$(go list -test -deps ./... | grep -E "$forbidden" || true)
+deps=$(go list -test -deps ./...)
+hits=$(printf '%s\n' "$deps" | grep -E "$forbidden" || true)
 if [ -n "$hits" ]; then
   echo "network package reachable from tests:" >&2
   echo "$hits" | sed 's/^/  /' >&2

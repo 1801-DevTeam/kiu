@@ -28,6 +28,6 @@ jobs:
       - name: no network imports
         run: ./scripts/check-no-network.sh
       - name: tests
-        run: go test -race ./...
+        run: go test -mod=readonly -race ./...
       - name: build
-        run: go build -o kiu ./cmd/kiu
+        run: go build -mod=readonly -o kiu ./cmd/kiu

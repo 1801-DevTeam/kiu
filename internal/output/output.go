@@ -92,7 +92,7 @@ func Summarise(s model.Snapshot) Summary {
 		}
 	}
 	for _, a := range s.Agents {
-		if !a.Stale && a.State != "working" {
+		if !a.Stale && a.State == "needs_permission" {
 			sum.Waiting++
 		}
 	}
@@ -346,15 +346,20 @@ var causes = []struct {
 	{"mergeable CONFLICTING", "conflicts", "failing", Alert},
 	{"checks failed", "CI failed", "failing", Alert},
 	{"approval changes_requested", "changes requested", "failing", Alert},
+	{"github CHANGES_REQUESTED", "changes requested", "failing", Alert},
 	{"base deploy failed", "deploy failed", "failing", Alert},
 	{"draft", "draft", "draft", Dim},
 	{"approval none", "needs approval", "blocked", Warn},
 	{"approval stale", "approval outdated", "blocked", Warn},
+	{"github REVIEW_REQUIRED", "GitHub review required", "blocked", Warn},
 	{"checks pending", "CI running", "blocked", Warn},
 	{"base deploy running", "deploy running", "blocked", Warn},
 	{"base deploy cancelled", "deploy cancelled", "blocked", Warn},
 	{"checks none", "no CI", "blocked", Warn},
 	{"base deploy none", "never deployed", "blocked", Warn},
+	{"github BEHIND", "behind base branch", "blocked", Warn},
+	{"github BLOCKED", "blocked by GitHub rules", "blocked", Warn},
+	{"merge state UNKNOWN", "merge state unknown", "blocked", Warn},
 	{"mergeable *", "merge state unknown", "blocked", Warn},
 	{"checks unknown", "CI unknown", "blocked", Warn},
 	{"approval unknown", "approval unknown", "blocked", Warn},
@@ -460,6 +465,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 	}
 
 	// Actions.
+	older := 0 // one line for all: most repositories have more runs than one page
 	for _, r := range s.Repos {
 		repo := short(r.FullName)
 		if line := statusLine(r.Actions, now); line != "" && !s.Partial {
@@ -474,8 +480,11 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			out = append(out, row)
 		}
 		if r.MayBeIncomplete {
-			note(SecActions, Dim, repo+": more runs than shown")
+			older++
 		}
+	}
+	if older > 0 {
+		note(SecActions, Dim, fmt.Sprintf("older runs not checked in %d repositories", older))
 	}
 
 	// Runners.

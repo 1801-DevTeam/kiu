@@ -92,6 +92,8 @@ type PullRequest struct {
 	HeadSHA         string          `json:"head_sha"`
 	BaseBranch      string          `json:"base_branch"`
 	Mergeable       string          `json:"mergeable"`
+	MergeState      string          `json:"-"` // shown through NotReadyBecause
+	ReviewDecision  string          `json:"-"`
 	Checks          approval.Checks `json:"checks"`
 	Approval        approval.State  `json:"approval"`
 	Ready           bool            `json:"ready"`

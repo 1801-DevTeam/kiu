@@ -39,6 +39,8 @@ var prQuery = gh.NewQuery(`query($login: String!, $first: Int!, $after: String, 
             headRefOid
             baseRefName
             mergeable
+            mergeStateStatus
+            reviewDecision
             updatedAt
             author { login }
             commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -47,6 +49,7 @@ var prQuery = gh.NewQuery(`query($login: String!, $first: Int!, $after: String, 
               nodes { state author { login } commit { oid } }
             }
             comments(last: 20) @include(if: $withComments) {
+              totalCount
               nodes { author { login } authorAssociation body createdAt }
             }
           }
@@ -101,6 +104,8 @@ type prNode struct {
 	HeadRefOid  string    `json:"headRefOid"`
 	BaseRefName string    `json:"baseRefName"`
 	Mergeable   string    `json:"mergeable"`
+	MergeState  string    `json:"mergeStateStatus"`
+	Decision    string    `json:"reviewDecision"` // empty when no review is required
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Author      *login    `json:"author"`
 	Commits     struct {
@@ -123,7 +128,8 @@ type prNode struct {
 		} `json:"nodes"`
 	} `json:"latestOpinionatedReviews"`
 	Comments *struct {
-		Nodes []struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
 			Author            *login    `json:"author"`
 			AuthorAssociation string    `json:"authorAssociation"`
 			Body              string    `json:"body"`
@@ -217,6 +223,7 @@ func approvalInput(p prNode, rule approval.CommentRule) approval.Input {
 		in.Reviews = append(in.Reviews, rv)
 	}
 	if p.Comments != nil {
+		in.CommentsTruncated = p.Comments.TotalCount > len(p.Comments.Nodes)
 		for _, c := range p.Comments.Nodes {
 			cm := approval.Comment{Association: c.AuthorAssociation, Body: c.Body, CreatedAt: c.CreatedAt}
 			if c.Author != nil {

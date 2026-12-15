@@ -71,7 +71,7 @@ func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
 		t.Errorf("code %d", code)
 	}
 	text := out.String()
-	for _, want := range []string{"2 agents waiting", "Claude · api-server  — waiting for your approval: Bash", "Codex · web-app      — finished, your turn", "GitHub: the GitHub CLI (gh) was not found"} {
+	for _, want := range []string{"1 agents waiting", "Claude · api-server  — waiting for your approval: Bash", "Codex · web-app      — finished, your turn", "GitHub: the GitHub CLI (gh) was not found"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
@@ -127,7 +127,9 @@ func TestHookInstallPrint(t *testing.T) {
 		`"command": "'/Users/a b/bin/kiu' hook claude"`,
 		`"command": "'/Users/a b/bin/kiu' hook codex"`,
 		`notify = ["/Users/a b/bin/kiu","hook","codex"]`,
-		`"PermissionRequest": [{ "matcher": "*"`,
+		`"PermissionRequest":  [{ "matcher": "*"`,
+		`"PostToolUse":        [{ "hooks"`,
+		`"PostToolUseFailure": [{ "hooks"`,
 		"/hooks",
 	} {
 		if !strings.Contains(out, want) {

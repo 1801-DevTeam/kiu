@@ -6,6 +6,16 @@
   your answer". Claude sends its `idle_prompt` notification after any turn left alone
   for about a minute, so kiu now ignores it: only a permission request counts as
   waiting. Sessions recorded by v0.1.0 in that state read as "finished, your turn".
+- **Fix:** a permission you granted no longer shows as waiting until the turn ends. This
+  needs the new `PostToolUse` hooks: run `kiu hook install --print` again and add them.
+- **Fix:** a pull request is never "ready" when GitHub itself refuses the merge (required
+  reviews, branch rules, branch behind its base).
+- **Fix:** with the comment rule on, a pull request with more comments than kiu reads has
+  an unknown approval, because an older comment may hold a rejection.
+- **Fix:** Actions says when older runs were not checked.
+- **Fix:** cleaning up old sessions no longer deletes one a hook has just rewritten, and
+  hooks no longer wait for a disk sync.
+- The header counts as "waiting" only agents that wait for your approval.
 
 ## v0.1.0
 

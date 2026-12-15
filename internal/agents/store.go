@@ -130,6 +130,18 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 	if ev.Remove {
 		return s.remove(n)
 	}
+	if ev.ToolDone || ev.State == NeedsPermission && ev.Tool == "" {
+		cur, err := s.read(n)
+		waiting := err == nil && cur.State == NeedsPermission && cur.Tool != ""
+		if ev.ToolDone {
+			if waiting && cur.Tool != ev.Tool {
+				return nil // a parallel tool ended; this one still waits
+			}
+			ev.Tool = ""
+		} else if waiting {
+			ev.Tool = cur.Tool // permission_prompt repeats the request without the tool
+		}
+	}
 	data, err := json.Marshal(Session{Agent: ev.Agent, ID: strings.TrimSuffix(n, fileExt), CWD: ev.CWD,
 		State: ev.State, Tool: ev.Tool, UpdatedAt: now.UTC()})
 	if err != nil {
@@ -138,7 +150,8 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 	return s.write(n, data)
 }
 
-// write stores data atomically: a private temporary file, then a rename.
+// write stores data atomically: a private temporary file, then a rename. No sync:
+// the state is transient and must not slow the agent down.
 func (s *Store) write(n string, data []byte) error {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -150,9 +163,6 @@ func (s *Store) write(n string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -181,6 +191,13 @@ func (s *Store) remove(n string) error {
 	return s.root.Remove(n)
 }
 
+// removeUnchanged deletes n unless a hook has rewritten it since seen was read.
+func (s *Store) removeUnchanged(n string, seen os.FileInfo) {
+	if fi, err := s.root.Lstat(n); err == nil && os.SameFile(fi, seen) && fi.ModTime().Equal(seen.ModTime()) {
+		s.remove(n)
+	}
+}
+
 // List returns the sessions, newest first. Sessions idle for longer than
 // staleAfter are marked stale; those idle for more than twice that are deleted,
 // as are malformed regular files.
@@ -200,16 +217,20 @@ func (s *Store) List(now time.Time, staleAfter time.Duration) ([]Session, error)
 		if !strings.HasSuffix(n, fileExt) || strings.HasPrefix(n, ".") || !e.Type().IsRegular() {
 			continue
 		}
+		seen, err := s.root.Lstat(n)
+		if err != nil {
+			continue
+		}
 		sess, err := s.read(n)
 		if err != nil {
 			if errors.Is(err, errMalformed) {
-				s.remove(n)
+				s.removeUnchanged(n, seen)
 			}
 			continue
 		}
 		idle := now.Sub(sess.UpdatedAt)
 		if idle > 2*staleAfter {
-			s.remove(n)
+			s.removeUnchanged(n, seen)
 			continue
 		}
 		sess.Stale = idle > staleAfter

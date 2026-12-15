@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -346,17 +347,30 @@ func TestFailedRefreshKeepsLastGoodData(t *testing.T) {
 }
 
 func TestMayBeIncomplete(t *testing.T) {
-	var runs []runJSON
-	for range runsPerPage {
-		runs = append(runs, runJSON{Status: "queued"})
+	// A finished run closes the page, yet an older run may still wait.
+	runs := []runJSON{{Status: "completed"}}
+	if _, inc := activeRuns(runsJSON{TotalCount: 2, WorkflowRuns: runs}); !inc {
+		t.Error("more runs than read must be incomplete")
 	}
-	_, inc := activeRuns(runsJSON{TotalCount: 45, WorkflowRuns: runs})
-	if !inc {
-		t.Error("full page ending with a queued run may be incomplete")
+	if _, inc := activeRuns(runsJSON{TotalCount: 1, WorkflowRuns: runs}); inc {
+		t.Error("every run was read")
 	}
-	runs[len(runs)-1].Status = "completed"
-	if _, inc := activeRuns(runsJSON{TotalCount: 45, WorkflowRuns: runs}); inc {
-		t.Error("page ending with a finished run is complete")
+}
+
+func TestGitHubMergeRulesAndTruncationReachTheRule(t *testing.T) {
+	var p prNode
+	body := `{"mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED","comments":{"totalCount":21,"nodes":[{"body":"x"}]}}`
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.MergeState != "BLOCKED" || p.Decision != "REVIEW_REQUIRED" || !approvalInput(p, approval.CommentRule{}).CommentsTruncated {
+		t.Errorf("decoded %+v", p)
+	}
+	r := model.Repo{PullRequests: []model.PullRequest{{MergeState: p.MergeState, ReviewDecision: p.Decision}}}
+	evaluateReady(&r)
+	why := strings.Join(r.PullRequests[0].NotReadyBecause, ",")
+	if !strings.Contains(why, "github REVIEW_REQUIRED") || !strings.Contains(why, "github BLOCKED") {
+		t.Errorf("why = %s", why)
 	}
 }
 

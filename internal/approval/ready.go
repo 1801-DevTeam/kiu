@@ -41,11 +41,13 @@ const (
 
 // ReadyInput collects what decides whether a pull request is ready.
 type ReadyInput struct {
-	Draft     bool
-	Checks    Checks
-	Approval  State
-	Mergeable string // MERGEABLE, CONFLICTING, UNKNOWN
-	Deploy    Deploy // latest deploy of the base branch
+	Draft          bool
+	Checks         Checks
+	Approval       State
+	Mergeable      string // MERGEABLE, CONFLICTING, UNKNOWN
+	MergeState     string // GitHub mergeStateStatus: CLEAN, BLOCKED, BEHIND, ...
+	ReviewDecision string // GitHub reviewDecision; "" when no review is required
+	Deploy         Deploy // latest deploy of the base branch
 	// Fresh is false when the latest refresh of any input failed or was skipped;
 	// older data may still be shown, but it never makes a PR ready.
 	Fresh bool
@@ -72,6 +74,15 @@ func Ready(in ReadyInput) (bool, []string) {
 			m = "UNKNOWN"
 		}
 		why = append(why, "mergeable "+m)
+	}
+	if in.ReviewDecision == "REVIEW_REQUIRED" || in.ReviewDecision == "CHANGES_REQUESTED" {
+		why = append(why, "github "+in.ReviewDecision)
+	}
+	switch in.MergeState {
+	case "BLOCKED", "BEHIND": // branch rules refuse the merge
+		why = append(why, "github "+in.MergeState)
+	case "", "UNKNOWN":
+		why = append(why, "merge state UNKNOWN")
 	}
 	if in.Deploy != DeployGreen && in.Deploy != DeployNotConfigured {
 		why = append(why, "base deploy "+string(in.Deploy))

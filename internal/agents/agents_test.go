@@ -336,3 +336,62 @@ func TestIdlePromptKeepsTurnFinished(t *testing.T) {
 		}
 	}
 }
+
+func TestToolDoneClearsOnlyItsPermission(t *testing.T) {
+	for _, c := range []struct {
+		name, event, tool string
+		state             State
+		left              string
+	}{
+		{"tool ran", "PostToolUse", "Bash", Working, ""},
+		{"tool failed", "PostToolUseFailure", "Bash", Working, ""},
+		{"parallel tool", "PostToolUse", "Read", NeedsPermission, "Bash"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			for _, in := range []string{
+				`{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}`,
+				`{"session_id":"s1","hook_event_name":"Notification","notification_type":"permission_prompt"}`,
+				`{"session_id":"s1","hook_event_name":"` + c.event + `","tool_name":"` + c.tool + `"}`,
+			} {
+				ev, ok := ParseHook("claude", []byte(in))
+				if !ok {
+					t.Fatalf("ignored: %s", in)
+				}
+				if err := s.Apply(ev, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			list, err := s.List(now, time.Hour)
+			if err != nil || len(list) != 1 || list[0].State != c.state || list[0].Tool != c.left {
+				t.Errorf("got %+v, %v", list, err)
+			}
+		})
+	}
+}
+
+func TestRemoveUnchangedKeepsRewrittenFile(t *testing.T) {
+	s, _ := newStore(t)
+	ev := Event{Agent: "claude", SessionID: "s1", State: Working}
+	if err := s.Apply(ev, now); err != nil {
+		t.Fatal(err)
+	}
+	n := name("claude", "s1")
+	seen, err := s.root.Lstat(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.State = NeedsPermission
+	if err := s.Apply(ev, now); err != nil { // a hook rewrites it before the clean-up
+		t.Fatal(err)
+	}
+	s.removeUnchanged(n, seen)
+	if _, err := s.root.Lstat(n); err != nil {
+		t.Fatalf("rewritten file deleted: %v", err)
+	}
+	seen, _ = s.root.Lstat(n)
+	s.removeUnchanged(n, seen)
+	if _, err := s.root.Lstat(n); err == nil {
+		t.Error("unchanged file must be deleted")
+	}
+}

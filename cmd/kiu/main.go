@@ -316,17 +316,17 @@ func hookSettings(bin string) string {
 	hooks := func(agent string, events []string) string {
 		var lines []string
 		for _, e := range events {
-			lines = append(lines, fmt.Sprintf("    %-20s %s", `"`+e+`":`, group(agent, e == "PermissionRequest")))
+			lines = append(lines, fmt.Sprintf("    %-21s %s", `"`+e+`":`, group(agent, e == "PermissionRequest")))
 		}
 		return "{\n  \"hooks\": {\n" + strings.Join(lines, ",\n") + "\n  }\n}\n"
 	}
 	notify, _ := json.Marshal([]string{bin, "hook", "codex"})
 	return "# Claude Code: merge into ~/.claude/settings.json\n" +
-		hooks("claude", []string{"Notification", "PermissionRequest", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		hooks("claude", []string{"Notification", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SessionEnd"}) +
 		"\n# Codex: add to ~/.codex/config.toml (finished turns)\n" +
 		"notify = " + string(notify) + "\n" +
 		"\n# Codex: merge into ~/.codex/hooks.json, then approve the hooks in Codex with /hooks\n" +
-		hooks("codex", []string{"PermissionRequest", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		hooks("codex", []string{"PermissionRequest", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"}) +
 		"\n# kiu only records the state of each session; it never answers for you.\n"
 }
 

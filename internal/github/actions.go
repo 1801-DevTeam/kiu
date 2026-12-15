@@ -47,7 +47,7 @@ func active(status string) bool {
 }
 
 // activeRuns keeps the queued and running runs of a page, and says whether the
-// page may hide more of them: it is full and even its oldest run is unfinished.
+// page may hide more of them: an old run can still wait behind newer finished ones.
 func activeRuns(page runsJSON) ([]model.Run, bool) {
 	var out []model.Run
 	for _, r := range page.WorkflowRuns {
@@ -59,9 +59,7 @@ func activeRuns(page runsJSON) ([]model.Run, bool) {
 			out = append(out, model.Run{Workflow: r.Name, Branch: r.HeadBranch, Status: r.Status, StartedAt: start, URL: r.HTMLURL})
 		}
 	}
-	runs := page.WorkflowRuns
-	incomplete := len(runs) >= runsPerPage && page.TotalCount > len(runs) && active(runs[len(runs)-1].Status)
-	return out, incomplete
+	return out, page.TotalCount > len(page.WorkflowRuns)
 }
 
 // isWorkflow reports whether a run belongs to the workflow file (e.g. deploy.yml).

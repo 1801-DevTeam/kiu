@@ -44,11 +44,12 @@ type CommentRule struct {
 
 // Input is everything Evaluate needs.
 type Input struct {
-	HeadSHA         string
-	Reviews         []Review
-	ReviewsComplete bool // false when there were more reviewers than fetched
-	Comments        []Comment
-	Rule            CommentRule
+	HeadSHA           string
+	Reviews           []Review
+	ReviewsComplete   bool // false when there were more reviewers than fetched
+	Comments          []Comment
+	CommentsTruncated bool // older comments were not fetched
+	Rule              CommentRule
 }
 
 // Evaluate returns the approval state for the head commit.
@@ -57,7 +58,7 @@ type Input struct {
 // APPROVED on the head commit and no reviewer's latest review is
 // CHANGES_REQUESTED, whatever the order between reviewers. With the comment rule
 // on, a trusted author's latest comment for the head SHA approves or, when it
-// rejects, blocks like a change request.
+// rejects, blocks like a change request; truncated comments make it Unknown.
 func Evaluate(in Input) State {
 	if !in.ReviewsComplete || in.HeadSHA == "" {
 		return Unknown
@@ -76,6 +77,9 @@ func Evaluate(in Input) State {
 		}
 	}
 	if in.Rule.Enabled {
+		if in.CommentsTruncated { // an older comment may hold a rejection
+			return Unknown
+		}
 		switch commentVerdict(in.HeadSHA, in.Comments, in.Rule) {
 		case Approved:
 			approvedHead = true

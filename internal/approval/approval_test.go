@@ -91,7 +91,7 @@ func TestCommentRejectionBlocksReviewApproval(t *testing.T) {
 }
 
 func TestReady(t *testing.T) {
-	good := ReadyInput{Checks: ChecksGreen, Approval: Approved, Mergeable: "MERGEABLE", Deploy: DeployGreen, Fresh: true}
+	good := ReadyInput{Checks: ChecksGreen, Approval: Approved, Mergeable: "MERGEABLE", MergeState: "CLEAN", Deploy: DeployGreen, Fresh: true}
 	if ok, why := Ready(good); !ok {
 		t.Fatalf("all good must be ready, got %v", why)
 	}
@@ -114,6 +114,10 @@ func TestReady(t *testing.T) {
 		"refresh failed":    func(i *ReadyInput) { i.Fresh = false },
 		"no checks at all":  func(i *ReadyInput) { i.Checks = ChecksNone },
 		"draft":             func(i *ReadyInput) { i.Draft = true },
+		"review required":   func(i *ReadyInput) { i.ReviewDecision = "REVIEW_REQUIRED" },
+		"blocked by rules":  func(i *ReadyInput) { i.MergeState = "BLOCKED" },
+		"behind base":       func(i *ReadyInput) { i.MergeState = "BEHIND" },
+		"merge state unset": func(i *ReadyInput) { i.MergeState = "" },
 	}
 	for name, mod := range cases {
 		in := good
@@ -139,5 +143,17 @@ func TestChecksFromRollup(t *testing.T) {
 		if got := ChecksFromRollup(in); got != want {
 			t.Errorf("%q = %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestTruncatedCommentsAreUnknown(t *testing.T) {
+	in := Input{HeadSHA: "abc", ReviewsComplete: true, CommentsTruncated: true,
+		Reviews: []Review{{Author: "a", State: "APPROVED", CommitOID: "abc"}}}
+	if got := Evaluate(in); got != Approved {
+		t.Errorf("rule off: %s", got)
+	}
+	in.Rule.Enabled = true
+	if got := Evaluate(in); got != Unknown {
+		t.Errorf("rule on: %s, want unknown", got)
 	}
 }

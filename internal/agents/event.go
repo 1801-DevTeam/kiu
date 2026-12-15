@@ -40,6 +40,7 @@ type Event struct {
 	CWD       string
 	State     State
 	Tool      string
+	ToolDone  bool // a tool ended: clears the wait for that tool
 	Remove    bool
 }
 
@@ -77,6 +78,8 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 		}
 	case "PermissionRequest":
 		ev.State, ev.Tool = NeedsPermission, cleanTool(in.ToolName)
+	case "PostToolUse", "PostToolUseFailure": // the approved tool has run
+		ev.State, ev.Tool, ev.ToolDone = Working, cleanTool(in.ToolName), true
 	case "UserPromptSubmit":
 		ev.State = Working
 	case "Stop":

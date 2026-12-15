@@ -28,6 +28,8 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ## Install
 
+Only github.com is supported, not GitHub Enterprise Server.
+
 Requirements: the [GitHub CLI](https://cli.github.com), logged in (`gh auth login`).
 Listing self-hosted runners needs admin access to the organisation or repository;
 everything else needs only read access.
@@ -154,11 +156,13 @@ and the agent; several sessions in one folder get a short id suffix.
 ```json
 {
   "hooks": {
-    "Notification":      [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
-    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
-    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
-    "Stop":              [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
-    "SessionEnd":        [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }]
+    "Notification":       [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "PermissionRequest":  [{ "matcher": "*", "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "PostToolUse":        [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "Stop":               [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }],
+    "SessionEnd":         [{ "hooks": [{ "type": "command", "command": "kiu hook claude" }] }]
   }
 }
 ```
@@ -170,14 +174,17 @@ notify = ["kiu", "hook", "codex"]
 ```
 
 and in `~/.codex/hooks.json` (same format as Claude Code's `hooks` object), for
-permission requests and session state: `PermissionRequest`, `UserPromptSubmit`, `Stop`
-and `SessionEnd`, each running `kiu hook codex`. Codex runs new hooks only after you
-approve them with `/hooks`.
+permission requests and session state: `PermissionRequest`, `PostToolUse`,
+`UserPromptSubmit`, `Stop` and `SessionEnd`, each running `kiu hook codex`. Codex runs
+new hooks only after you approve them with `/hooks`.
+
+Known limit: agents do not say which call a permission request belongs to. If two calls of
+the same tool run in parallel, the end of one clears the wait of the other.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
-id, the working directory, the state (needs permission, working, turn finished), the tool name of a permission request, and the time. Prompts, messages,
-tool input and transcripts are never stored; the line kiu shows is built from the state
+id, the working directory, the state (needs permission, working, turn finished), the
+tool name of a permission request, and the time. Prompts, messages, tool input and transcripts are never stored; the line kiu shows is built from the state
 and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
 

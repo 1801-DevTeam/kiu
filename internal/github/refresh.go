@@ -407,6 +407,7 @@ func (f *Fetcher) refreshOwner(ctx context.Context, cy *cycle, login string, now
 			pr := model.PullRequest{
 				Repo: n.NameWithOwner, Number: p.Number, Title: p.Title, URL: p.URL, Draft: p.IsDraft,
 				HeadSHA: p.HeadRefOid, BaseBranch: p.BaseRefName, Mergeable: p.Mergeable, UpdatedAt: p.UpdatedAt,
+				MergeState: p.MergeState, ReviewDecision: p.Decision,
 				Checks:   approval.ChecksFromRollup(rollupState(p)),
 				Approval: approval.Evaluate(approvalInput(p, rule)),
 			}
@@ -589,6 +590,7 @@ func evaluateReady(r *model.Repo) {
 		p := &r.PullRequests[i]
 		in := approval.ReadyInput{
 			Draft: p.Draft, Checks: p.Checks, Approval: p.Approval, Mergeable: p.Mergeable,
+			MergeState: p.MergeState, ReviewDecision: p.ReviewDecision,
 			Deploy: approval.DeployUnknown, Fresh: r.PRStatus.Fresh(),
 		}
 		found := false

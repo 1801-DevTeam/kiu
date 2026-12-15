@@ -4,7 +4,9 @@
 set -eu
 
 version="${1:-}"
-if ! printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+# One line only: grep alone would accept a valid line among others.
+if [ "$(printf '%s' "$version" | wc -l)" -ne 0 ] ||
+  ! printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
   echo "usage: $0 vMAJOR.MINOR.PATCH" >&2
   exit 2
 fi

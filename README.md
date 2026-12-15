@@ -34,18 +34,24 @@ everything else needs only read access.
 
 Download the archive for your system from the
 [latest release](https://github.com/1801-DevTeam/kiucli/releases/latest), check it
-against `checksums.txt` and put `kiu` on your `PATH`:
+against `checksums.txt` and put `kiu` in a directory on your `PATH`. Each step runs only
+if the previous one succeeded, so nothing is installed when the checksum does not match:
 
 ```sh
 v=v0.1.0
 os=darwin    # or linux
 arch=arm64   # or amd64
-gh release download "$v" -R 1801-DevTeam/kiucli -p "kiu_${v}_${os}_${arch}.tar.gz" -p checksums.txt
-grep "kiu_${v}_${os}_${arch}.tar.gz" checksums.txt | shasum -a 256 -c   # sha256sum -c on Linux
-tar -xzf "kiu_${v}_${os}_${arch}.tar.gz"
-install -m 0755 "kiu_${v}_${os}_${arch}/kiu" ~/.local/bin/kiu   # any directory on your PATH
-kiu --version
+a="kiu_${v}_${os}_${arch}"
+gh release download "$v" -R 1801-DevTeam/kiucli -p "$a.tar.gz" -p checksums.txt &&
+  grep " $a.tar.gz\$" checksums.txt | shasum -a 256 -c &&   # sha256sum -c on Linux
+  tar -xzf "$a.tar.gz" &&
+  mkdir -p ~/.local/bin &&
+  install -m 0755 "$a/kiu" ~/.local/bin/kiu &&
+  ~/.local/bin/kiu --version
 ```
+
+If `~/.local/bin` is not on your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to
+your shell profile, or install into another directory that is.
 
 The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
 quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.

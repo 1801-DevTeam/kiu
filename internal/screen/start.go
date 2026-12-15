@@ -22,8 +22,6 @@ var logo = []string{
 
 const by = "by 1801"
 
-var introStyle = "panel" // PROVA: panel o soft
-
 var (
 	rainGlyphs = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789") // all one cell wide
 	// From the head of a drop to the end of its tail.
@@ -33,6 +31,13 @@ var (
 		{Light: "#4ADE80", Dark: "#15803D"},
 		{Light: "#86EFAC", Dark: "#14532D"},
 		{Light: "#BBF7D0", Dark: "#0F3D22"},
+	}
+	logoColors = []lipgloss.AdaptiveColor{ // one for each row
+		{Light: "#052E16", Dark: "#FFFFFF"},
+		{Light: "#14532D", Dark: "#D1FFD6"},
+		{Light: "#166534", Dark: "#86EFAC"},
+		{Light: "#15803D", Dark: "#39FF6A"},
+		{Light: "#16A34A", Dark: "#22C55E"},
 	}
 	colLogo = lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#39FF6A"}
 )
@@ -47,8 +52,8 @@ func rain() tea.Cmd {
 func drawLogo() []string {
 	green := lipgloss.NewStyle().Foreground(colLogo)
 	var out []string
-	for _, row := range logo {
-		out = append(out, green.Render(strings.ReplaceAll(row, "#", "█")))
+	for i, row := range logo {
+		out = append(out, lipgloss.NewStyle().Foreground(logoColors[i]).Render(strings.ReplaceAll(row, "#", "█")))
 	}
 	return append(out, "", lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, green.Render(by)))
 }
@@ -63,53 +68,29 @@ func drop(x, y, frame int) string {
 		return " "
 	}
 	glyph := rainGlyphs[(seed+y*13+frame/4*(x%3))%len(rainGlyphs)]
-	if introStyle == "soft" {
-		color = min(color+2, len(rainColors)-1)
-	}
 	return lipgloss.NewStyle().Foreground(rainColors[color]).Render(string(glyph))
 }
 
-// overRain puts the falling characters behind text, but not next to a word nor in
-// a short gap between two: "Runners 9 shown" would read as a value.
+// overRain puts the falling characters on both sides of the text of each line,
+// and one cell away from it.
 func overRain(text string, frame int) string {
 	lines := strings.Split(text, "\n")
 	for y, line := range lines {
-		var full []bool // by cell
-		for i, word := range strings.Split(ansi.Strip(line), " ") {
-			if i > 0 {
-				full = append(full, false)
-			}
-			for range ansi.StringWidth(word) { // whole words: an emoji can be many runes
-				full = append(full, true)
-			}
+		plain := ansi.Strip(line)
+		width := ansi.StringWidth(plain)
+		from := width - ansi.StringWidth(strings.TrimLeft(plain, " ")) - 1
+		to := ansi.StringWidth(strings.TrimRight(plain, " ")) + 1
+		if strings.TrimSpace(plain) == "" {
+			from, to = width, width
 		}
-		last := -1 // the last cell with text
-		for x := range full {
-			if !full[x] {
-				continue
-			}
-			if last >= 0 && (introStyle == "panel" || x-last <= 6) {
-				for i := last; i < x; i++ {
-					full[i] = true
-				}
-			}
-			last = x
-		}
-		free := func(x int) bool {
-			return !full[x] && (x == 0 || !full[x-1]) && (x == len(full)-1 || !full[x+1])
-		}
+		from, to = max(from, 0), min(to, width)
 		var out strings.Builder
-		for x := 0; x < len(full); {
-			if free(x) {
-				out.WriteString(drop(x, y, frame))
-				x++
-				continue
-			}
-			from := x
-			for x < len(full) && !free(x) {
-				x++
-			}
-			out.WriteString(ansi.Cut(line, from, x))
+		for x := range from {
+			out.WriteString(drop(x, y, frame))
+		}
+		out.WriteString(ansi.Cut(line, from, to))
+		for x := to; x < width; x++ {
+			out.WriteString(drop(x, y, frame))
 		}
 		lines[y] = out.String()
 	}
@@ -120,10 +101,7 @@ func overRain(text string, frame int) string {
 func (m *Model) startView(w, h int) string {
 	label := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#166534", Dark: "#86EFAC"})
 	text := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#000000", Dark: "#FFFFFF"})
-	frame := lipgloss.NewStyle()
-	if introStyle == "panel" {
-		frame = frame.Border(lipgloss.RoundedBorder()).BorderForeground(colLogo).Padding(1, 2)
-	}
+	frame := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colLogo).Padding(1, 2)
 	fw, fh := frame.GetFrameSize()
 	logoW, art := len(logo[0]), drawLogo()
 	const gap, labelW = 3, 11

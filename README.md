@@ -8,6 +8,8 @@ pull requests ready to merge or blocked, GitHub Actions and the latest deploys.
 It is free, runs on macOS and Linux, and only reads from GitHub: it never changes anything
 there. It works with github.com, not with GitHub Enterprise Server.
 
+Site and guide: [kiucli.com](https://kiucli.com).
+
 ## Install
 
 With [Homebrew](https://brew.sh):

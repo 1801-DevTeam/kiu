@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/1801-DevTeam/kiucli/internal/model"
 	"github.com/1801-DevTeam/kiucli/internal/output"
 )
 
@@ -280,6 +281,29 @@ func stablePath(exe string) string {
 		}
 	}
 	return exe
+}
+
+// installedHooks looks for a kiu hook in the agents' settings. It only reads, and
+// what it cannot read counts as not installed.
+func installedHooks() model.Hooks {
+	for _, t := range []struct{ env, dir, file, agent string }{
+		{"CLAUDE_CONFIG_DIR", ".claude", "settings.json", "claude"},
+		{"CODEX_HOME", ".codex", "hooks.json", "codex"},
+	} {
+		dir, err := agentDir(t.env, t.dir)
+		if err != nil {
+			continue
+		}
+		data, _ := os.ReadFile(filepath.Join(dir, t.file))
+		var v struct{ Hooks map[string]json.RawMessage }
+		json.Unmarshal(data, &v)
+		for _, raw := range v.Hooks {
+			if kiuCommand(raw, t.agent, "") != "" {
+				return model.HooksInstalled
+			}
+		}
+	}
+	return model.HooksNone
 }
 
 // addHooks returns data with a kiu hook for every event that has none. Text is

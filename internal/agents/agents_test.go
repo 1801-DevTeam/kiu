@@ -433,3 +433,70 @@ func TestLockIsExclusiveAndBounded(t *testing.T) {
 		u()
 	}
 }
+
+func TestSessionTitle(t *testing.T) {
+	s, dir := newStore(t)
+	send := func(agent, in string) Session {
+		t.Helper()
+		ev, ok := ParseHook(agent, []byte(in))
+		if !ok {
+			t.Fatalf("ignored: %s", in)
+		}
+		if err := s.Apply(ev, now); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.List(now, time.Hour)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		return list[0]
+	}
+	prompt := func(title string) string {
+		return `{"session_id":"s1","cwd":"/w/ri","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"` + title + `}`
+	}
+	if got := send("claude", prompt(`,"session_title":"Pro Recruinterest"`)); got.Title != "Pro Recruinterest" {
+		t.Errorf("title = %q", got.Title)
+	}
+	for _, in := range []string{
+		`{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}`,
+		`{"session_id":"s1","hook_event_name":"Notification","notification_type":"permission_prompt"}`,
+		`{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}`,
+		`{"session_id":"s1","hook_event_name":"Stop"}`,
+	} {
+		if got := send("claude", in); got.Title != "Pro Recruinterest" {
+			t.Errorf("after %s: title = %q", in, got.Title)
+		}
+	}
+	if got := send("claude", prompt(`,"session_title":"Renamed"`)); got.Title != "Renamed" {
+		t.Errorf("rename: %q", got.Title)
+	}
+	if got := send("claude", prompt("")); got.Title != "" {
+		t.Errorf("no title any more: %q", got.Title)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if data, _ := os.ReadFile(filepath.Join(dir, e.Name())); strings.Contains(string(data), secret) {
+			t.Error("the prompt was stored")
+		}
+	}
+	if ev, _ := ParseHook("codex", []byte(prompt(`,"session_title":"x"`))); ev.Title != "" {
+		t.Error("Codex documents no title")
+	}
+}
+
+func TestCleanTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		"  a\n\tb  ":                            "a b",
+		"\x1b[31mred\x1b[0m":                    "red",
+		"\x1b]0;evil\x07ok":                     "ok",
+		"\u202egnp.exe\x00\u009b":               "gnp.exe",
+		" \x07 ":                                "",
+		"日本語 é":                                 "日本語 é",
+		strings.Repeat("é", maxTitle+5):         strings.Repeat("é", maxTitle),
+		strings.Repeat("a", maxTitle-1) + " bc": strings.Repeat("a", maxTitle-1),
+	} {
+		if got := cleanTitle(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}

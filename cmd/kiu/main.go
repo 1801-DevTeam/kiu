@@ -133,7 +133,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			fmt.Fprint(stderr, "\r\x1b[K")
 		}
 	}
-	snap.Agents, snap.HooksSeen, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
+	snap.Agents, snap.Hooks, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
 
 	if *asJSON {
 		err = output.JSON(stdout, snap)
@@ -191,7 +191,7 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 			return fetcher.Refresh(ctx)
 		},
 		Interval: fetcher.Interval,
-		Agents:   func(now time.Time) ([]model.Agent, bool, string) { return readAgents(now, cfg.StaleAfter) },
+		Agents:   func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
 		Now:      time.Now,
 		Send:     func(msg tea.Msg) { p.Send(msg) },
 	}, view)
@@ -212,33 +212,33 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 }
 
 // readAgents lists the recorded agent sessions. A missing directory means none.
-func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, bool, string) {
+func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.Hooks, string) {
 	out := []model.Agent{}
 	dir, err := agents.DefaultDir()
 	if err != nil {
-		return out, false, err.Error()
+		return out, model.HooksNone, err.Error()
 	}
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return out, false, "" // no hook has run yet
+		return out, installedHooks(), "" // no hook has run yet
 	}
 	store, err := agents.Open(dir, false)
 	if err != nil {
-		return out, true, err.Error()
+		return out, model.HooksSeen, err.Error()
 	}
 	defer store.Close()
 	list, err := store.List(now, staleAfter)
 	if err != nil {
-		return out, true, err.Error()
+		return out, model.HooksSeen, err.Error()
 	}
 	for _, s := range list {
 		project := ""
 		if s.CWD != "" {
 			project = filepath.Base(s.CWD)
 		}
-		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Project: project, State: string(s.State),
+		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Title: s.Title, Project: project, State: string(s.State),
 			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale})
 	}
-	return out, true, ""
+	return out, model.HooksSeen, ""
 }
 
 // hook records one agent event. It always exits 0 and prints nothing on stdout,

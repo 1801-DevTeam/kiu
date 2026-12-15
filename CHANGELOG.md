@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.1
+
+- **Session names**: a Claude Code session named with `/rename` or `claude --name` shows
+  that name first, with the agent and folder at the end. `kiu --json` has it as `title`.
+  No new hook is needed; the name appears at your next prompt. kiu now stores this name
+  on your machine, and no other free text.
+- **Fix:** right after `kiu hook install` the Agents box no longer says the agents are
+  not connected.
+
 ## v0.2.0
 
 - **Homebrew**: `brew tap 1801-devteam/kiucli https://github.com/1801-DevTeam/kiucli`,

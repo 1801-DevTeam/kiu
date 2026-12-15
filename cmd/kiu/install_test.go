@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/1801-DevTeam/kiucli/internal/model"
 )
 
 // install runs `kiu hook install` in a throwaway home.
@@ -277,5 +279,26 @@ func TestStablePath(t *testing.T) {
 	}
 	if got := stablePath("/home/me/bin/kiu"); got != "/home/me/bin/kiu" {
 		t.Errorf("plain: %s", got)
+	}
+}
+
+func TestInstalledHooks(t *testing.T) {
+	claude, codex := tempHome(t)
+	if installedHooks() != model.HooksNone {
+		t.Error("no settings: none")
+	}
+	put(t, claude, "{broken")
+	put(t, codex, `{"hooks":{"Stop":[{"hooks":[{"command":"other"}]}]}}`)
+	if installedHooks() != model.HooksNone {
+		t.Error("no kiu hook: none")
+	}
+	data, _, _, err := addHooks([]byte("{}"), "claude", "/b/kiu", claudeEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, claude, string(data))
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if _, h, msg := readAgents(time.Now(), time.Hour); h != model.HooksInstalled || msg != "" {
+		t.Errorf("after the install: %d %q", h, msg)
 	}
 }

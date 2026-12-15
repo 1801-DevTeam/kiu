@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.2.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.2.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -19,9 +19,9 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
   Actions runs and runners. `kiu` never writes to GitHub and never reads your token.
 - **What it keeps on disk**, all in your home directory: the optional config file
   (`~/.config/kiu/config.toml`) and the agent session states written by the hooks
-  (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)). Prompts,
-  messages, tool input and transcripts are never stored. GitHub data is kept in memory
-  only.
+  (`~/.local/state/kiu/agents/`, see [Agent sessions](#agent-sessions)). The only free
+  text in them is the name you gave a session. Prompts, messages, tool input and
+  transcripts are never stored. GitHub data is kept in memory only.
 - **Removing everything**: delete the binary, `~/.config/kiu` and `~/.local/state/kiu`
   (or the `$XDG_CONFIG_HOME` / `$XDG_STATE_HOME` equivalents), and remove the hook
   entries from your Claude Code and Codex settings.
@@ -145,12 +145,14 @@ The Agents box is always on screen, first, in every view. Each line reads as a s
 with how long the agent has been waiting:
 
 ```
-Claude · kiucli  — waiting for your approval: Bash   4m
-Claude · flows   — finished, your turn               1h
+Billing rewrite  — waiting for your approval: Bash  4m  Claude · billing
+Claude · flows   — finished, your turn              1h
 ```
 
-Permission requests come first, in the strongest colour. The name is the project folder
-and the agent; several sessions in one folder get a short id suffix.
+Permission requests come first, in the strongest colour. A Claude Code session you named
+with `/rename` or `claude --name` shows that name first, and the agent and folder at the
+end; kiu learns a new name at your next prompt. Other sessions, and Codex ones, show the
+agent and the project folder. Sessions whose names look the same get a short id suffix.
 
 By hand, for **Claude Code**: merge this into `~/.claude/settings.json`, do not replace the
 file. If an event is already there, add the entry to its list and keep the others:
@@ -179,9 +181,10 @@ the same tool run in parallel, the end of one clears the wait of the other.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
-id, the working directory, the state (needs permission, working, turn finished), the
-tool name of a permission request, and the time. Prompts, messages, tool input and
-transcripts are never stored; the line kiu shows is built from the state and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
+id, the name you gave the session, the working directory, the state (needs permission,
+working, turn finished), the tool name of a permission request, and the time. The name is
+the only free text: it is cut to 100 characters and stripped of control characters.
+Prompts, messages, tool input and transcripts are never stored. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
 
 ## Manual install
@@ -191,7 +194,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.2.0
+v=v0.2.1
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

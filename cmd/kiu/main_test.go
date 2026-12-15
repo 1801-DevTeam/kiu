@@ -153,3 +153,26 @@ func TestVersion(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestConfigFileSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kiu", "config.toml")
+	f := &configFile{target{path: path}}
+	if s, err := f.read(); s != "" || err != nil {
+		t.Fatalf("missing file: %q, %v", s, err)
+	}
+	if err := f.save("runners = false\n"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := f.read(); s != "runners = false\n" || err != nil {
+		t.Fatalf("read back %q, %v", s, err)
+	}
+	if err := os.WriteFile(path, []byte("# edited elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.save("runners = true\n"); err == nil {
+		t.Error("overwrote a change made elsewhere")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); len(left) != 1 {
+		t.Errorf("files left behind: %v", left)
+	}
+}

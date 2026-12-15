@@ -1,0 +1,62 @@
+package config
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestSetKeepsTheRestOfTheFile(t *testing.T) {
+	src := "# mine\nowners = [\"a\"]   # who\nrefresh_seconds = 60\n\n# by comment\n[approval_comment]\napprove = \"ok # yes\" # text\n"
+	steps := []struct{ key, text, want string }{
+		{"owners", "b, c,", "# mine\nowners = [\"b\", \"c\"]   # who\nrefresh_seconds = 60\n\n# by comment\n[approval_comment]\napprove = \"ok # yes\" # text\n"},
+		{"approval_comment.approve", `say "go" \ #1`, "# mine\nowners = [\"a\"]   # who\nrefresh_seconds = 60\n\n# by comment\n[approval_comment]\napprove = \"say \\\"go\\\" \\\\ #1\" # text\n"},
+		{"notifications", "true", "# mine\nowners = [\"a\"]   # who\nrefresh_seconds = 60\nnotifications = true\n\n# by comment\n[approval_comment]\napprove = \"ok # yes\" # text\n"},
+		{"approval_comment.enabled", "true", "# mine\nowners = [\"a\"]   # who\nrefresh_seconds = 60\n\n# by comment\n[approval_comment]\napprove = \"ok # yes\" # text\nenabled = true\n"},
+	}
+	for _, s := range steps {
+		got, err := Set(src, s.key, s.text)
+		if err != nil || got != s.want {
+			t.Errorf("%s: %v\n%s\nwant\n%s", s.key, err, got, s.want)
+		}
+	}
+}
+
+func TestSetRefusesWhatLoadWouldRefuse(t *testing.T) {
+	for key, text := range map[string]string{"refresh_seconds": "5", "active_days": "x", "owners": "no spaces", "deploy_workflow": "../x", "nope": "1", "runners": "maybe"} {
+		if got, err := Set("repo_limit = 5\n", key, text); err == nil || got != "repo_limit = 5\n" {
+			t.Errorf("%s = %s: err %v, file %q", key, text, err, got)
+		}
+	}
+}
+
+// Every key the file accepts is on the options screen, and can be written from
+// scratch, next to a table, and read back the same.
+func TestEveryOptionCanBeSet(t *testing.T) {
+	other := map[string]string{"owners": "a, b", "include": "a/*", "exclude": "a/x", "runner_repos": "a/b", "deploy_workflow": "d.yml",
+		"approval_comment.authors": "me", "approval_comment.sha_pattern": "at {sha}", "approval_comment.approve": "y", "approval_comment.reject": "n"}
+	for _, src := range []string{"", "[approval_comment]\n", "# c\r\nrepo_limit = 7 # x\r\n[ approval_comment ]\r\nenabled = false\r\n"} {
+		for _, o := range Options {
+			text := other[o.Key]
+			switch v := Default().Value(o.Key).(type) {
+			case bool:
+				text = map[bool]string{true: "false", false: "true"}[v]
+			case int:
+				text = "30"
+			}
+			out, err := Set(src, o.Key, text)
+			if err != nil {
+				t.Fatalf("%s in %q: %v", o.Key, src, err)
+			}
+			if c, _ := Parse(out); c.Text(o.Key) != text {
+				t.Errorf("%s in %q: read back %q, want %q\n%s", o.Key, src, c.Text(o.Key), text, out)
+			}
+			if o.Label == "" || o.Help == "" || len(o.Label) > 20 {
+				t.Errorf("%s: label or help missing or too long", o.Key)
+			}
+		}
+	}
+	fields := reflect.TypeFor[Config]().NumField() - 1 + reflect.TypeFor[CommentRule]().NumField()
+	if fields != len(Options) {
+		t.Errorf("%d settings, %d options: add the new one to Options and Value", fields, len(Options))
+	}
+}

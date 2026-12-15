@@ -145,10 +145,6 @@ func TestHookInstallPrint(t *testing.T) {
 			}
 		}
 	}
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"hook", "install"}, nil, &stdout, &stderr, noGH{}); code != 2 {
-		t.Errorf("without --print: code %d", code)
-	}
 }
 
 func TestVersion(t *testing.T) {

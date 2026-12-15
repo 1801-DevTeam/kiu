@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.0
+
+- **Homebrew**: `brew tap 1801-devteam/kiucli https://github.com/1801-DevTeam/kiucli`,
+  then `brew install 1801-devteam/kiucli/kiu`.
+- **`kiu hook install`** now connects Claude Code and Codex for you: it shows the hooks it
+  would add, asks, saves a copy of each file and adds only what is missing.
+  `kiu hook install --print` still only prints them.
+- The hooks use Homebrew's fixed link to `kiu`, so they keep working after an upgrade.
+
 ## v0.1.1
 
 - **Fix:** Claude Code sessions that had simply finished a turn showed as "waiting for

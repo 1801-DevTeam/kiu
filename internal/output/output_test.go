@@ -153,7 +153,7 @@ func TestEmptyStates(t *testing.T) {
 	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
 	var agents bool
 	for _, r := range rows {
-		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "kiu hook install --print"))
+		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "run: kiu hook install"))
 		if r.Section == SecDeploys {
 			t.Errorf("release/deploy must be left out when nothing is tracked: %+v", r)
 		}

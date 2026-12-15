@@ -20,6 +20,7 @@ stale_hours = 6
 request_budget = 40
 active_days = 7
 repo_limit = 50
+require_approval = false
 
 [approval_comment]
 enabled = true
@@ -34,7 +35,7 @@ reject = "APPROVED: no # not a comment"
 	}
 	if strings.Join(c.Owners, ",") != "me,my-org" || c.DeployWorkflow != "deploy.yml" ||
 		c.Refresh != 90*time.Second || c.StaleAfter != 6*time.Hour || c.RequestBudget != 40 ||
-		c.ActiveDays != 7 || c.RepoLimit != 50 || len(c.RunnerRepos) != 1 {
+		c.ActiveDays != 7 || c.RepoLimit != 50 || len(c.RunnerRepos) != 1 || c.RequireApproval {
 		t.Errorf("unexpected config: %+v", c)
 	}
 	r := c.ApprovalRule
@@ -52,7 +53,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Refresh != 60*time.Second || c.RequestBudget != 60 || c.ActiveDays != 3 || c.RepoLimit != 30 ||
-		c.ApprovalRule.Enabled || c.DeployWorkflow != "" || len(c.Owners) != 0 || !c.Runners {
+		c.ApprovalRule.Enabled || c.DeployWorkflow != "" || len(c.Owners) != 0 || !c.Runners || !c.RequireApproval {
 		t.Errorf("defaults: %+v", c)
 	}
 	if !c.Wants("any/repo") {
@@ -70,6 +71,7 @@ func TestErrorsNameTheKey(t *testing.T) {
 		"active_days = 31":               "active_days",
 		"repo_limit = 0":                 "repo_limit",
 		"request_budget = 2":             "request_budget",
+		"require_approval = \"no\"":      "require_approval",
 		"include = [\"no-slash\"]":       "include",
 		"runner_repos = [\"x\"]":         "runner_repos",
 		"[approval_comment]\nenabled = true\nsha_pattern = \"no placeholder\"": "sha_pattern",

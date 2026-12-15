@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.0
+
+- **Working alone**: `require_approval = false` in the config lets a pull request be ready
+  without an approval, since GitHub does not let you approve your own. Failed checks,
+  conflicts, requested changes and GitHub's own review rules still block it. The default
+  is unchanged.
+
 ## v0.2.2
 
 - **The screen stays still**: boxes have a fixed share of the height, whatever they hold

@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.2.2. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.3.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -111,6 +111,7 @@ request_budget = 60              # REST calls per refresh, minimum 3
 active_days = 3                  # repositories pushed within this window get Actions data
 repo_limit = 30                  # most recently pushed repositories per owner
 stale_hours = 12                 # agent sessions idle this long are marked stale
+require_approval = true          # false: a pull request can be ready without an approval
 
 # Optional: let a comment count as approval for the current head commit.
 [approval_comment]
@@ -120,6 +121,17 @@ sha_pattern = "commit: {sha}"
 approve = "APPROVED: yes"
 reject = "APPROVED: no"
 ```
+
+**Working alone?** GitHub does not let you approve your own pull requests, so with the
+defaults yours never become `ready`. Set `require_approval = false`: green checks, no
+conflicts and, if configured, a green deploy are then enough. A reviewer asking for
+changes, or a GitHub rule that requires a review, still blocks.
+
+**Approval by comment** is for reviews that happen outside GitHub's own button, such as a
+review by an AI tool or by yourself. When enabled, a pull request counts as approved if one
+of `authors` wrote a comment with both the `sha_pattern` line, holding the full id of the
+latest commit, and the `approve` text. A new commit needs a new comment; a comment with the
+`reject` text blocks. `kiu` only reads these comments: it never writes them.
 
 ## Agent sessions
 
@@ -197,7 +209,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.2.2
+v=v0.3.0
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

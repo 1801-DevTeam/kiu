@@ -6,7 +6,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-**Status:** v0.6.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.6.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -112,8 +112,8 @@ other terminals kiu tells you where the session runs.
 
 ## Options
 
-Press `o` in the live screen to change the settings: what to watch, approvals,
-notifications, refresh. Each one is explained there, and a value that cannot work is
+Press `o` in the live screen to change the settings: what to watch, deploys, when a pull
+request counts as ready, agents, refresh. Each group and each setting is explained there, and a value that cannot work is
 refused at once. `s` saves and starts the screen again with the new settings; nothing is
 written before that.
 
@@ -145,6 +145,10 @@ sha_pattern = "commit: {sha}"
 approve = "APPROVED: yes"
 reject = "APPROVED: no"
 ```
+
+**Ready rules** (`require_approval` and `approval_comment`) only decide which pull requests
+kiu lists as ready. They change nothing on GitHub: kiu never approves, merges or unlocks a
+pull request.
 
 **Working alone?** GitHub does not let you approve your own pull requests, so with the
 defaults yours never become `ready`. `require_approval = false` drops that one condition.

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.1
+
+- **Clearer options**: each group says what it is for, and every explanation is rewritten and
+  has more room. "Approval" is now **Ready rules**: it only decides which pull requests kiu
+  lists as ready, and changes nothing on GitHub.
+
 ## v0.6.0
 
 - **AI limits**: a line under the totals shows how much of your Claude and Codex

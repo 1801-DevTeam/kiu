@@ -50,6 +50,9 @@ func TestEveryOptionCanBeSet(t *testing.T) {
 			if c, _ := Parse(out); c.Text(o.Key) != text {
 				t.Errorf("%s in %q: read back %q, want %q\n%s", o.Key, src, c.Text(o.Key), text, out)
 			}
+			if Intro[o.Tab] == "" || len(o.Help) > 3*66-12 { // three lines of an 72-column terminal
+				t.Errorf("%s: no introduction to its group, or a help of %d characters", o.Key, len(o.Help))
+			}
 			if o.Label == "" || o.Help == "" || len(o.Label) > 20 {
 				t.Errorf("%s: label or help missing or too long", o.Key)
 			}

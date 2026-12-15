@@ -14,28 +14,37 @@ type Option struct {
 	Step                  int    // of a number, for one key press
 }
 
+// Intro says what each group of options is for.
+var Intro = map[string]string{
+	"GitHub":      "What to watch. kiu only reads GitHub: it never writes there.",
+	"Deploys":     "How to recognise your deploys. kiu shows how the last one went; it never starts one.",
+	"Ready rules": "When a pull request is listed as ready to merge. These rules only change what you see: kiu approves nothing, merges nothing and unlocks nothing on GitHub.",
+	"Agents":      "What to show about your Claude Code and Codex sessions.",
+	"Refresh":     "How often to read GitHub. It allows a limited number of calls per hour.",
+}
+
 // Options lists every setting, in screen order.
 var Options = []Option{
-	{Tab: "GitHub", Key: "owners", Label: "Owners", Empty: "you and your organisations", Help: "Users and organisations to watch, separated by commas."},
-	{Tab: "GitHub", Key: "include", Label: "Only these repos", Empty: "all", Help: "Patterns such as my-org/*, separated by commas."},
-	{Tab: "GitHub", Key: "exclude", Label: "Hide these repos", Empty: "none", Help: "Patterns such as my-org/archive-*, separated by commas."},
-	{Tab: "Deploys", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "File name of the workflow that deploys, such as deploy.yml. Its last run is the deploy state, and a pull request is ready only when it is green."},
-	{Tab: "Deploys", Key: "deploy_repos", Label: "Other repos", Empty: "none", Help: "Repositories that deploy differently, separated by commas: my-org/site: release.yml, my-org/app: deploy.yml@production."},
-	{Tab: "GitHub", Key: "runners", Label: "Show runners", Help: "List self-hosted runners. Reading them needs admin access."},
-	{Tab: "GitHub", Key: "runner_repos", Label: "Runner repos", Empty: "none", Help: "Repositories (owner/repo) that have their own runners, separated by commas."},
-	{Tab: "GitHub", Key: "active_days", Label: "Active days", Step: 1, Help: "Actions are read only for repositories pushed within this many days (1 to 30)."},
-	{Tab: "GitHub", Key: "repo_limit", Label: "Repos per owner", Step: 5, Help: "The most recently pushed repositories to read for each owner (1 to 100)."},
-	{Tab: "Approval", Key: "require_approval", Label: "Require approval", Help: "Off if you work alone: a pull request can be ready without an approval. Checks, conflicts and GitHub's own rules still count."},
-	{Tab: "Approval", Key: "approval_comment.enabled", Label: "Approve by comment", Help: "A pull request comment with the texts below counts as an approval of the latest commit."},
-	{Tab: "Approval", Key: "approval_comment.authors", Label: "Comment authors", Empty: "owners, members, collaborators", Help: "GitHub users whose comments count, separated by commas."},
-	{Tab: "Approval", Key: "approval_comment.sha_pattern", Label: "Commit text", Help: "Must be in the comment; {sha} stands for the full id of the latest commit."},
-	{Tab: "Approval", Key: "approval_comment.approve", Label: "Approval text", Help: "The text that approves."},
-	{Tab: "Approval", Key: "approval_comment.reject", Label: "Rejection text", Help: "The text that rejects. Any rejection wins over the approvals of others."},
-	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent asks for permission."},
-	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "Agent sessions idle this long are marked stale."},
-	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "Show at the top how much of your Claude and Codex subscriptions is used."},
-	{Tab: "Refresh", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How often GitHub is read (minimum 30)."},
-	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most GitHub REST calls one refresh may use (minimum 3)."},
+	{Tab: "GitHub", Key: "owners", Label: "Owners", Empty: "you and your organisations", Help: "Whose repositories to watch: users and organisations, separated by commas."},
+	{Tab: "GitHub", Key: "include", Label: "Only these repos", Empty: "all", Help: "Show only the repositories that match, for example my-org/*. Separate them with commas."},
+	{Tab: "GitHub", Key: "exclude", Label: "Hide these repos", Empty: "none", Help: "Leave out the repositories that match, for example my-org/archive-*. Separate them with commas."},
+	{Tab: "GitHub", Key: "runners", Label: "Show runners", Help: "List your own machines that run GitHub Actions. Turn it off if you have none; reading them needs admin access."},
+	{Tab: "GitHub", Key: "runner_repos", Label: "Runner repos", Empty: "none", Help: "Those of your organisations are found by themselves. Add here the repositories (owner/repo) that have their own."},
+	{Tab: "GitHub", Key: "active_days", Label: "Active days", Step: 1, Help: "Skip the Actions of repositories with no open pull request and nothing pushed for this many days (1 to 30). Fewer days, fewer calls."},
+	{Tab: "GitHub", Key: "repo_limit", Label: "Repos per owner", Step: 5, Help: "How many repositories to read for each owner, the most recently pushed first (1 to 100)."},
+	{Tab: "Deploys", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "The file in .github/workflows that deploys, such as deploy.yml. A pull request is not ready while the last deploy is running or failed. Not set: no deploys."},
+	{Tab: "Deploys", Key: "deploy_repos", Label: "Other repos", Empty: "none", Help: "Repositories that deploy with another file, or from another branch: my-org/site: publish.yml, my-org/app: deploy.yml@production. Use @* for any branch or tag."},
+	{Tab: "Ready rules", Key: "require_approval", Label: "Require approval", Help: "On: ready only once somebody has approved it. Off, if you work alone: no approval needed. Green checks, no conflicts and GitHub's own rules count either way."},
+	{Tab: "Ready rules", Key: "approval_comment.enabled", Label: "Approve by comment", Help: "For reviews outside GitHub's button, such as by an AI. kiu also takes as an approval a comment that holds the commit text and the approval text below."},
+	{Tab: "Ready rules", Key: "approval_comment.authors", Label: "Comment authors", Empty: "owners, members, collaborators", Help: "Whose comments count, separated by commas. Comments by anybody else are ignored."},
+	{Tab: "Ready rules", Key: "approval_comment.sha_pattern", Label: "Commit text", Help: "Ties the approval to one version of the code: {sha} stands for the full id of the latest commit. After a new commit the old comment no longer counts."},
+	{Tab: "Ready rules", Key: "approval_comment.approve", Label: "Approval text", Help: "The words in the comment that mean yes."},
+	{Tab: "Ready rules", Key: "approval_comment.reject", Label: "Rejection text", Help: "The words in the comment that mean no. One no wins over the approvals of others."},
+	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent stops to ask for your permission."},
+	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "A session with no activity for this long is dimmed and no longer counts as waiting."},
+	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
+	{Tab: "Refresh", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
+	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most calls one reading may make (minimum 3). If it is not enough, what is left out says not refreshed."},
 }
 
 // Value returns a setting by key, as a string, an int, a bool or a []string.

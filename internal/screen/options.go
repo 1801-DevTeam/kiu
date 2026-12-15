@@ -169,11 +169,23 @@ func (o *options) view(w, h int) string {
 		head = names[o.tab] + dim.Render(fmt.Sprintf(" %d of %d", o.tab+1, len(tabs)))
 	}
 	lines := []string{head, ""}
+	wrap := func(text string, n int) []string { // exactly n lines
+		in := strings.Split(ansi.Wordwrap(text, inner, ""), "\n")
+		if len(in) > n {
+			in = append(in[:n-1], ansi.Truncate(strings.Join(in[n-1:], " "), inner, "…"))
+		}
+		return append(in, make([]string, n-len(in))...)
+	}
+	helpLines, fixed := 2, 8 // borders, tabs, blanks, help, error
+	if h >= 24 {             // room to explain
+		helpLines, fixed = 3, 13
+		lines = append(append(lines, wrap(config.Intro[tabs[o.tab]], 3)...), "")
+	}
 
 	const labelW = 22
 	valueW := inner - 2 - labelW
 	list := o.list()
-	rows := min(maxOptions, h-8) // borders, tabs, blanks, help, error
+	rows := min(maxOptions, h-fixed)
 	first := max(o.row-rows+1, 0)
 	for i := first; i < first+rows; i++ {
 		if i >= len(list) {
@@ -210,17 +222,9 @@ func (o *options) view(w, h int) string {
 		lines = append(lines, mark+label.Render(opt.Label)+pad+style.Render(ansi.Truncate(value, valueW, "…")))
 	}
 
-	help := strings.Split(ansi.Wordwrap(list[o.row].Help, inner, ""), "\n")
-	if len(help) > 2 {
-		help = []string{help[0], ansi.Truncate(strings.Join(help[1:], " "), inner, "…")}
-	}
 	lines = append(lines, "")
-	for i := range 2 {
-		text := ""
-		if i < len(help) {
-			text = help[i]
-		}
-		lines = append(lines, dim.Render(text))
+	for _, l := range wrap(list[o.row].Help, helpLines) {
+		lines = append(lines, dim.Render(l))
 	}
 	keys := "tab group · ↑↓ move · ←→ change · enter edit · s save · esc close"
 	switch {

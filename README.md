@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.1.1. macOS and Linux.
+**Status:** v0.2.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -28,37 +28,25 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ## Install
 
-Only github.com is supported, not GitHub Enterprise Server.
-
-Requirements: the [GitHub CLI](https://cli.github.com), logged in (`gh auth login`).
-Listing self-hosted runners needs admin access to the organisation or repository;
-everything else needs only read access.
-
-Download the archive for your system from the
-[latest release](https://github.com/1801-DevTeam/kiucli/releases/latest), check it
-against `checksums.txt` and put `kiu` in a directory on your `PATH`. Each step runs only
-if the previous one succeeded, so nothing is installed when the checksum does not match:
+With [Homebrew](https://brew.sh):
 
 ```sh
-v=v0.1.1
-os=darwin    # or linux
-arch=arm64   # or amd64
-a="kiu_${v}_${os}_${arch}"
-gh release download "$v" -R 1801-DevTeam/kiucli -p "$a.tar.gz" -p checksums.txt &&
-  grep " $a.tar.gz\$" checksums.txt | shasum -a 256 -c &&   # sha256sum -c on Linux
-  tar -xzf "$a.tar.gz" &&
-  mkdir -p ~/.local/bin &&
-  install -m 0755 "$a/kiu" ~/.local/bin/kiu &&
-  ~/.local/bin/kiu --version
+brew tap 1801-devteam/kiucli https://github.com/1801-DevTeam/kiucli
+brew install 1801-devteam/kiucli/kiu
+kiu hook install
 ```
 
-If `~/.local/bin` is not on your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to
-your shell profile, or install into another directory that is.
+Use the full name in the second command: Homebrew refuses the short `kiu` from a tap you
+have not trusted, and the full name trusts this formula only. It also installs the
+[GitHub CLI](https://cli.github.com); if you have never used it, log in once with
+`gh auth login`.
 
-The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
-quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.
+The third command connects Claude Code and Codex. It shows what it would add to their
+settings and asks before writing; see [Agent sessions](#agent-sessions). Skip it if you
+use neither. Then run `kiu`.
 
-Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiucli/cmd/kiu@latest`.
+Update with `brew update && brew upgrade kiu`. No Homebrew? See
+[Manual install](#manual-install).
 
 ## First run
 
@@ -68,7 +56,7 @@ kiu prs          # only pull requests (views: all, prs, agents, ci)
 kiu --once       # plain-text snapshot (progress on stderr when it is a terminal)
 kiu agents --once
 kiu --json       # the whole snapshot as JSON
-kiu hook install --print   # the hook settings for Claude Code and Codex
+kiu hook install # connect Claude Code and Codex
 ```
 
 ## The live screen
@@ -134,11 +122,24 @@ reject = "APPROVED: no"
 ## Agent sessions
 
 `kiu hook` records, in a private local directory, which AI agent sessions are waiting
-on you. Add it as a hook; it always exits 0, prints nothing and never answers a
+on you. It runs as a hook; it always exits 0, prints nothing and never answers a
 permission request, so it cannot change what the agent does.
 
-`kiu hook install --print` prints the settings below with the full path of your `kiu`
-binary, ready to paste. It does not change any file.
+`kiu hook install` adds it for you:
+
+- it shows every hook it would add and writes only after you answer `y`;
+- it only adds what is missing: your other settings and hooks stay as they are, and a kiu
+  hook you already have counts, wherever its binary is. Running it again adds nothing;
+- it saves a copy next to each file it changes (`settings.json.kiu-backup-<date>`);
+- if a file is not valid JSON it stops and writes nothing;
+- it edits `~/.claude/settings.json` and `~/.codex/hooks.json` (or the files in
+  `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME`), and never Codex's `config.toml`. If your Codex
+  hooks live in `config.toml`, it tells you and leaves them to you.
+
+Restart open agent sessions afterwards. Codex runs new hooks only after you approve them:
+type `/hooks` in Codex.
+
+`kiu hook install --print` only prints the settings, to add them by hand.
 
 The Agents box is always on screen, first, in every view. Each line reads as a sentence,
 with how long the agent has been waiting:
@@ -151,7 +152,7 @@ Claude · flows   — finished, your turn               1h
 Permission requests come first, in the strongest colour. The name is the project folder
 and the agent; several sessions in one folder get a short id suffix.
 
-**Claude Code** — in `~/.claude/settings.json`:
+By hand, for **Claude Code**, in `~/.claude/settings.json`:
 
 ```json
 {
@@ -167,16 +168,10 @@ and the agent; several sessions in one folder get a short id suffix.
 }
 ```
 
-**Codex** — in `~/.codex/config.toml`, for finished turns:
-
-```toml
-notify = ["kiu", "hook", "codex"]
-```
-
-and in `~/.codex/hooks.json` (same format as Claude Code's `hooks` object), for
-permission requests and session state: `PermissionRequest`, `PostToolUse`,
-`UserPromptSubmit`, `Stop` and `SessionEnd`, each running `kiu hook codex`. Codex runs
-new hooks only after you approve them with `/hooks`.
+For **Codex**, in `~/.codex/hooks.json` with the same format: `PermissionRequest`,
+`PostToolUse`, `UserPromptSubmit`, `Stop` and `SessionEnd`, each running
+`kiu hook codex`. Codex versions without hooks can only report finished turns, with
+`notify = ["kiu", "hook", "codex"]` in `~/.codex/config.toml`.
 
 Known limit: agents do not say which call a permission request belongs to. If two calls of
 the same tool run in parallel, the end of one clears the wait of the other.
@@ -184,21 +179,61 @@ the same tool run in parallel, the end of one clears the wait of the other.
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
 id, the working directory, the state (needs permission, working, turn finished), the
-tool name of a permission request, and the time. Prompts, messages, tool input and transcripts are never stored; the line kiu shows is built from the state
-and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
+tool name of a permission request, and the time. Prompts, messages, tool input and
+transcripts are never stored; the line kiu shows is built from the state and the tool name. Sessions idle for longer than `stale_hours` are marked stale; after
 twice that they are deleted.
+
+## Manual install
+
+You need the [GitHub CLI](https://cli.github.com), logged in (`gh auth login`). Set `os`
+and `arch` for your system, then paste the rest. Each step runs only if the previous one
+succeeded, so nothing is installed when the checksum does not match:
+
+```sh
+v=v0.2.0
+os=darwin    # or linux
+arch=arm64   # or amd64
+a="kiu_${v}_${os}_${arch}"
+gh release download "$v" -R 1801-DevTeam/kiucli -p "$a.tar.gz" -p checksums.txt &&
+  grep " $a.tar.gz\$" checksums.txt | shasum -a 256 -c &&   # sha256sum -c on Linux
+  tar -xzf "$a.tar.gz" &&
+  mkdir -p ~/.local/bin &&
+  install -m 0755 "$a/kiu" ~/.local/bin/kiu &&
+  ~/.local/bin/kiu --version
+```
+
+If `~/.local/bin` is not on your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to
+your shell profile, or install into another directory that is.
+
+The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
+quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.
+
+Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiucli/cmd/kiu@latest`.
+
+Then connect your agents with `kiu hook install`.
 
 ## Uninstall
 
-Delete the `kiu` binary, the hook entries in `~/.claude/settings.json`,
-`~/.codex/config.toml` and `~/.codex/hooks.json`, and the folders `~/.config/kiu` and
-`~/.local/state/kiu`.
+First delete the entries that run `kiu hook` from `~/.claude/settings.json`,
+`~/.codex/hooks.json` and `~/.codex/config.toml`. Then remove the program with
+`brew uninstall kiu && brew untap 1801-devteam/kiucli`, or delete the binary if you
+installed it by hand. Last, delete the folders `~/.config/kiu` and `~/.local/state/kiu`.
 
 ## Releasing
 
 Maintainers: add a `## vX.Y.Z` section to [CHANGELOG.md](CHANGELOG.md), merge, then push
 the tag `vX.Y.Z` on `main`. The release workflow runs the CI checks, builds the archives
 with `scripts/release-build.sh` and publishes them with `checksums.txt`.
+
+The Homebrew formula needs those checksums, so it follows in a second pull request. Until
+it is merged, `brew` keeps installing the previous version:
+
+```sh
+v=vX.Y.Z
+gh release download "$v" -R 1801-DevTeam/kiucli -p checksums.txt -O checksums.txt &&
+  scripts/formula.sh "$v" < checksums.txt > Formula/kiu.rb.new &&
+  mv Formula/kiu.rb.new Formula/kiu.rb && rm checksums.txt
+```
 
 ## Licence
 

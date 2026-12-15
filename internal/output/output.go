@@ -704,7 +704,7 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 		out = append(out, Row{Section: SecAgents, Tone: Dim, Title: "no agent waiting"})
 	case len(out) == 0:
 		out = append(out, Row{Section: SecAgents, Tone: Dim,
-			Title: "agents not connected yet — run kiu hook install --print and add what it shows"})
+			Title: "agents not connected yet — run: kiu hook install"})
 	}
 	return out
 }

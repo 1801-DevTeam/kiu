@@ -44,7 +44,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Executor) int {
 	if len(args) > 1 && args[0] == "hook" && args[1] == "install" {
-		return hookInstall(args[2:], stdout, stderr)
+		return hookInstall(args[2:], stdin, stdout, stderr, time.Now())
 	}
 	if len(args) > 0 && args[0] == "hook" {
 		return hook(args[1:], stdin, stderr, time.Now())
@@ -54,7 +54,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci] [--once | --json] [--config file]\n"+
 			"       kiu hook claude|codex\n"+
-			"       kiu hook install --print   (prints the hook settings to add; changes nothing)\n\n"+
+			"       kiu hook install [--print]   (connects Claude Code and Codex; asks first)\n\n"+
 			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
 			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
 		fs.PrintDefaults()
@@ -289,21 +289,6 @@ func recordHook(args []string, stdin io.Reader, now time.Time) error {
 	return store.Apply(ev, now)
 }
 
-// hookInstall prints the settings that connect Claude Code and Codex to kiu.
-// It never writes them: the user adds them where they belong.
-func hookInstall(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != "--print" {
-		fmt.Fprintln(stderr, "usage: kiu hook install --print\nkiu does not change your settings: it prints what to add.")
-		return 2
-	}
-	bin := "kiu"
-	if exe, err := os.Executable(); err == nil && filepath.IsAbs(exe) {
-		bin = exe // the full path works even when kiu is not on the hook's PATH
-	}
-	fmt.Fprint(stdout, hookSettings(bin))
-	return 0
-}
-
 func hookSettings(bin string) string {
 	group := func(agent string, matcher bool) string {
 		cmd, _ := json.Marshal(shellQuote(bin) + " hook " + agent)
@@ -322,11 +307,11 @@ func hookSettings(bin string) string {
 	}
 	notify, _ := json.Marshal([]string{bin, "hook", "codex"})
 	return "# Claude Code: merge into ~/.claude/settings.json\n" +
-		hooks("claude", []string{"Notification", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		hooks("claude", claudeEvents) +
 		"\n# Codex: add to ~/.codex/config.toml (finished turns)\n" +
 		"notify = " + string(notify) + "\n" +
 		"\n# Codex: merge into ~/.codex/hooks.json, then approve the hooks in Codex with /hooks\n" +
-		hooks("codex", []string{"PermissionRequest", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		hooks("codex", codexEvents) +
 		"\n# kiu only records the state of each session; it never answers for you.\n"
 }
 

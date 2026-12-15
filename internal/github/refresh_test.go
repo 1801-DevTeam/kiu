@@ -156,6 +156,16 @@ func repo(t *testing.T, s model.Snapshot, name string) model.Repo {
 	return model.Repo{}
 }
 
+func TestReadyWithoutApproval(t *testing.T) {
+	f, _ := newFetcher(t, baseRoutes(), func(c *config.Config) { c.RequireApproval = false })
+	api := repo(t, f.Refresh(context.Background()), "acme/api")
+	for _, why := range api.PullRequests[1].NotReadyBecause { // #105 has an outdated approval
+		if strings.HasPrefix(why, "approval") {
+			t.Errorf("#105 must not wait for an approval: %v", api.PullRequests[1].NotReadyBecause)
+		}
+	}
+}
+
 func TestRefreshFullCycle(t *testing.T) {
 	f, fake := newFetcher(t, baseRoutes(), nil)
 	s := f.Refresh(context.Background())
@@ -367,7 +377,7 @@ func TestGitHubMergeRulesAndTruncationReachTheRule(t *testing.T) {
 		t.Errorf("decoded %+v", p)
 	}
 	r := model.Repo{PullRequests: []model.PullRequest{{MergeState: p.MergeState, ReviewDecision: p.Decision}}}
-	evaluateReady(&r)
+	evaluateReady(&r, false)
 	why := strings.Join(r.PullRequests[0].NotReadyBecause, ",")
 	if !strings.Contains(why, "github REVIEW_REQUIRED") || !strings.Contains(why, "github BLOCKED") {
 		t.Errorf("why = %s", why)

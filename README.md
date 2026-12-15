@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** v0.2.2. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.3.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -111,6 +111,7 @@ request_budget = 60              # REST calls per refresh, minimum 3
 active_days = 3                  # repositories pushed within this window get Actions data
 repo_limit = 30                  # most recently pushed repositories per owner
 stale_hours = 12                 # agent sessions idle this long are marked stale
+require_approval = true          # false: a pull request can be ready without an approval
 
 # Optional: let a comment count as approval for the current head commit.
 [approval_comment]
@@ -120,6 +121,18 @@ sha_pattern = "commit: {sha}"
 approve = "APPROVED: yes"
 reject = "APPROVED: no"
 ```
+
+**Working alone?** GitHub does not let you approve your own pull requests, so with the
+defaults yours never become `ready`. `require_approval = false` drops that one condition.
+All the others stay: green checks, no conflicts, not a draft, a green deploy if configured,
+and nothing GitHub itself refuses. A reviewer asking for changes still blocks.
+
+**Approval by comment** is for reviews that happen outside GitHub's own button, such as a
+review by an AI tool or by yourself. When enabled, a comment counts if it comes from one of
+`authors` and holds both the `sha_pattern` text, with the full id of the latest commit, and
+the `approve` or `reject` text. For each author only the latest such comment counts, and any
+`reject` wins over the others' approvals. After a new commit the old comments no longer
+count. `kiu` only reads these comments: it never writes them.
 
 ## Agent sessions
 
@@ -197,7 +210,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.2.2
+v=v0.3.0
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

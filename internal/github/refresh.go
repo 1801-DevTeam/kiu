@@ -242,7 +242,7 @@ func (f *Fetcher) Refresh(ctx context.Context) model.Snapshot {
 
 	snap.Repos = []model.Repo{}
 	for _, r := range repos {
-		evaluateReady(r)
+		evaluateReady(r, !f.cfg.RequireApproval)
 		// Empty lists, not null, in --json output.
 		r.PullRequests = nonNil(r.PullRequests)
 		r.Runs = nonNil(r.Runs)
@@ -585,11 +585,11 @@ func (f *Fetcher) runners(ctx context.Context, cy *cycle, scope string, e gh.End
 }
 
 // evaluateReady sets Ready on every pull request of r.
-func evaluateReady(r *model.Repo) {
+func evaluateReady(r *model.Repo, approvalOptional bool) {
 	for i := range r.PullRequests {
 		p := &r.PullRequests[i]
 		in := approval.ReadyInput{
-			Draft: p.Draft, Checks: p.Checks, Approval: p.Approval, Mergeable: p.Mergeable,
+			Draft: p.Draft, Checks: p.Checks, Approval: p.Approval, ApprovalOptional: approvalOptional, Mergeable: p.Mergeable,
 			MergeState: p.MergeState, ReviewDecision: p.ReviewDecision,
 			Deploy: approval.DeployUnknown, Fresh: r.PRStatus.Fresh(),
 		}

@@ -137,6 +137,19 @@ func TestReady(t *testing.T) {
 	}
 }
 
+func TestApprovalOptional(t *testing.T) {
+	for state, want := range map[State]bool{Approved: true, None: true, Stale: true, ChangesRequested: false, Unknown: false} {
+		in := ReadyInput{Checks: ChecksGreen, Approval: state, ApprovalOptional: true, Mergeable: "MERGEABLE", MergeState: "CLEAN", Deploy: DeployGreen, Fresh: true}
+		if ok, why := Ready(in); ok != want {
+			t.Errorf("%s: ready %v %v, want %v", state, ok, why, want)
+		}
+		in.Checks = ChecksFailed
+		if ok, _ := Ready(in); ok {
+			t.Errorf("%s: failed checks must still block", state)
+		}
+	}
+}
+
 func TestChecksFromRollup(t *testing.T) {
 	for in, want := range map[string]Checks{"SUCCESS": ChecksGreen, "PENDING": ChecksPending, "EXPECTED": ChecksPending,
 		"FAILURE": ChecksFailed, "ERROR": ChecksFailed, "": ChecksNone, "NEW": ChecksUnknown} {

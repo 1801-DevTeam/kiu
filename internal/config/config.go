@@ -32,29 +32,31 @@ type CommentRule struct {
 // Config is kiu's configuration. Zero values are never used directly: Load fills
 // in defaults.
 type Config struct {
-	Owners         []string // empty: the gh user plus their orgs
-	Include        []string // "owner/repo" glob patterns; empty means all
-	Exclude        []string
-	DeployWorkflow string // workflow file name, e.g. "deploy.yml"; empty disables deploys
-	RunnerRepos    []string
-	Runners        bool // read self-hosted runners; false skips them entirely
-	Refresh        time.Duration
-	StaleAfter     time.Duration
-	RequestBudget  int
-	ActiveDays     int
-	RepoLimit      int
-	ApprovalRule   CommentRule
+	Owners          []string // empty: the gh user plus their orgs
+	Include         []string // "owner/repo" glob patterns; empty means all
+	Exclude         []string
+	DeployWorkflow  string // workflow file name, e.g. "deploy.yml"; empty disables deploys
+	RunnerRepos     []string
+	Runners         bool // read self-hosted runners; false skips them entirely
+	Refresh         time.Duration
+	StaleAfter      time.Duration
+	RequestBudget   int
+	ActiveDays      int
+	RepoLimit       int
+	RequireApproval bool // false: ready without an approval, for who works alone
+	ApprovalRule    CommentRule
 }
 
 // Default returns the configuration used when no file exists.
 func Default() Config {
 	return Config{
-		Runners:       true,
-		Refresh:       60 * time.Second,
-		StaleAfter:    12 * time.Hour,
-		RequestBudget: 60,
-		ActiveDays:    3,
-		RepoLimit:     30,
+		Runners:         true,
+		Refresh:         60 * time.Second,
+		StaleAfter:      12 * time.Hour,
+		RequestBudget:   60,
+		ActiveDays:      3,
+		RepoLimit:       30,
+		RequireApproval: true,
 		ApprovalRule: CommentRule{
 			SHAPattern: "commit: {sha}",
 			Approve:    "APPROVED: yes",
@@ -130,6 +132,8 @@ func (c *Config) set(k string, v value) error {
 		return asInt(v, &c.RepoLimit)
 	case "runners":
 		return asBool(v, &c.Runners)
+	case "require_approval":
+		return asBool(v, &c.RequireApproval)
 	case "approval_comment.enabled":
 		return asBool(v, &c.ApprovalRule.Enabled)
 	case "approval_comment.authors":

@@ -149,7 +149,7 @@ func TestInstallStopsOnFilesItCannotEdit(t *testing.T) {
 }
 
 func TestInstallRecognisesKiuAtAnotherPath(t *testing.T) {
-	for _, cmd := range []string{"~/bin/kiu hook claude", "kiu hook claude", "'/a b/kiu' hook claude", `"$HOME/bin/kiu" hook claude`, "/x/kiu hook claude || true", "/x/kiu 'hook' \"claude\""} {
+	for _, cmd := range []string{"~/bin/kiu hook claude", "kiu hook claude", "'/a b/kiu' hook claude", `"$HOME/bin/kiu" hook claude`, "/x/kiu hook claude || true", `echo "a # b"; /x/kiu hook claude`, "/x/kiu 'hook' \"claude\""} {
 		raw, _ := json.Marshal([]any{map[string]any{"hooks": []any{map[string]any{"command": cmd}}}})
 		if kiuCommand(raw, "claude", "/b/kiu hook claude") != cmd {
 			t.Errorf("not recognised: %s", cmd)
@@ -158,7 +158,7 @@ func TestInstallRecognisesKiuAtAnotherPath(t *testing.T) {
 	if kiuCommand([]byte(`[{"hooks":[{"command":"/x/kiu","args":["hook","claude"]}]}]`), "claude", "") == "" {
 		t.Error("exec form not recognised")
 	}
-	for _, cmd := range []string{"mykiu hook claude", "kiu hook codex", "kiu hook claudette", "kiu --once", "# kiu hook claude", "true # /x/kiu hook claude"} {
+	for _, cmd := range []string{"mykiu hook claude", "kiu hook codex", "kiu hook claudette", "kiu --once", " # kiu hook claude", "true\n# /x/kiu hook claude"} {
 		raw, _ := json.Marshal([]any{map[string]any{"hooks": []any{map[string]any{"command": cmd}}}})
 		if kiuCommand(raw, "claude", "/b/kiu hook claude") != "" {
 			t.Errorf("wrongly recognised: %s", cmd)

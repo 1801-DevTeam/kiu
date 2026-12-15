@@ -335,7 +335,9 @@ func addHooks(data []byte, agent, bin string, events []string) (out []byte, adde
 	return out, added, present, nil
 }
 
-var shellComment = regexp.MustCompile(`(?m)(^|\s)#.*$`)
+// shortcut: only whole-line comments. A command that merely mentions kiu counts as
+// present, and the user sees it in the list; telling them apart needs a shell parser.
+var shellComment = regexp.MustCompile(`(?m)^\s*#.*$`)
 
 // kiuCommand returns the kiu command already in an event's groups, whatever the
 // path of its binary, or "". own is the command to add: it counts even when the

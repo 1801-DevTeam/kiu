@@ -331,7 +331,7 @@ whole block, on macOS or Linux. Each step runs only if the previous one succeede
 nothing is installed when the checksum does not match:
 
 ```sh
-v=v0.6.1
+v=v0.7.0
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"

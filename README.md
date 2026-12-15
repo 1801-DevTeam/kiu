@@ -178,6 +178,9 @@ permission requests and session state: `PermissionRequest`, `PostToolUse`,
 `UserPromptSubmit`, `Stop` and `SessionEnd`, each running `kiu hook codex`. Codex runs
 new hooks only after you approve them with `/hooks`.
 
+Known limit: agents do not say which call a permission request belongs to. If two calls of
+the same tool run in parallel, the end of one clears the wait of the other.
+
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session
 id, the working directory, the state (needs permission, working, turn finished), the

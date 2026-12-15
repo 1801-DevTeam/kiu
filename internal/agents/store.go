@@ -135,6 +135,8 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 		waiting := err == nil && cur.State == NeedsPermission && cur.Tool != ""
 		if ev.ToolDone {
 			if waiting && cur.Tool != ev.Tool {
+				// shortcut: two parallel calls of the same tool look alike, because
+				// PermissionRequest carries no tool_use_id; match ids if it ever does.
 				return nil // a parallel tool ended; this one still waits
 			}
 			ev.Tool = ""

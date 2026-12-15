@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/1801-DevTeam/kiu/internal/github"
+	"github.com/1801-DevTeam/kiu/internal/machine"
 	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/1801-DevTeam/kiu/internal/output"
 )
@@ -43,6 +44,9 @@ type Deps struct {
 	ReadConfig func() (string, error)
 	SaveConfig func(string) error
 	Message    string // shown until the first key
+	// Facts about the computer, for the start screen; nil: no start screen.
+	Facts             []machine.Fact
+	Version, Watching string
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
 }
@@ -97,6 +101,9 @@ type Model struct {
 	view      string
 	visible   []int // boxes on screen in the current view, in focus order
 
+	starting bool // the start screen is shown
+	readable bool // it has been for long enough
+
 	options *options // the options screen, when open
 	reload  bool     // the options were saved: start again with the new ones
 }
@@ -110,7 +117,7 @@ func New(ctx context.Context, d Deps, view string) *Model {
 	if _, ok := output.Views[view]; !ok {
 		view = "all"
 	}
-	m := &Model{d: d, ctx: ctx, view: view, message: d.Message, boxes: []box{
+	m := &Model{d: d, ctx: ctx, view: view, message: d.Message, starting: d.Facts != nil, boxes: []box{
 		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple, weight: 2},
 		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood, weight: 2},
 		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning, weight: 3},
@@ -132,7 +139,12 @@ func (m *Model) readLimits() {
 }
 
 // Init starts the first refresh and the 2-second tick.
-func (m *Model) Init() tea.Cmd { return tea.Batch(m.start(), tick()) }
+func (m *Model) Init() tea.Cmd {
+	if m.starting {
+		return tea.Batch(m.start(), tick(), startTimers())
+	}
+	return tea.Batch(m.start(), tick())
+}
 
 func tick() tea.Cmd {
 	return tea.Tick(tickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
@@ -178,6 +190,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.partial = msg.Partial
 			}
 		}
+	case startMsg:
+		m.readable = true
+		if msg.last {
+			m.starting = false
+		}
 	case openedMsg:
 		if msg.err != nil {
 			m.message = output.Sanitize(msg.err.Error())
@@ -189,10 +206,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.next = m.d.Now().Add(m.d.Interval())
 	}
+	if m.readable && (m.partial != nil && m.progress.Stage == "repositories" || !m.refreshing) {
+		m.starting = false // there is something to show
+	}
 	return m, nil
 }
 
 func (m *Model) key(k tea.KeyMsg) tea.Cmd {
+	if m.starting && k.String() != "q" && k.Type != tea.KeyCtrlC {
+		m.starting = false
+		return nil
+	}
 	if m.options != nil {
 		return m.optionsKey(k)
 	}
@@ -358,6 +382,9 @@ func (m *Model) View() string {
 	}
 	if w < minWidth || h < minHeight {
 		return ansi.Truncate("terminal too small", w, "…")
+	}
+	if m.starting {
+		return m.startView(w, h)
 	}
 	if m.options != nil {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.options.view(min(w, 96), h))
@@ -556,6 +583,17 @@ func split(width, n int) []int {
 	return out
 }
 
+// progressText says how far the running refresh is, or "".
+func (m *Model) progressText() string {
+	switch {
+	case m.refreshing && m.progress.Stage == "owners":
+		return fmt.Sprintf("reading pull requests %d/%d", m.progress.Done, m.progress.Total)
+	case m.refreshing && m.progress.Stage == "repositories":
+		return fmt.Sprintf("reading Actions %d/%d", m.progress.Done, m.progress.Total)
+	}
+	return ""
+}
+
 // header shows the totals on the left and quota and refresh state on the
 // right. When the line is too narrow it drops, in order: the quota, the long
 // labels, the refresh state.
@@ -563,10 +601,8 @@ func (m *Model) header(s model.Snapshot, now time.Time, w int) string {
 	sum := output.Summarise(s)
 	state := ""
 	switch {
-	case m.refreshing && m.progress.Stage == "owners":
-		state = fmt.Sprintf("reading pull requests %d/%d", m.progress.Done, m.progress.Total)
-	case m.refreshing && m.progress.Stage == "repositories":
-		state = fmt.Sprintf("reading Actions %d/%d", m.progress.Done, m.progress.Total)
+	case m.progressText() != "":
+		state = m.progressText()
 	case m.refreshing:
 		state = "refreshing…"
 	case !m.refreshedAt.IsZero():

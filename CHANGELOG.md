@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.0
+
+- **Start screen**: the logo and the details of your computer while the first data arrives, for
+  2 to 5 seconds; any key skips it. Nothing is stored or sent, and the computer and user names
+  are left out. `start_screen = false` turns it off. In the options, Refresh is now Screen.
+
 ## v0.6.1
 
 - **Clearer options**: each group says what it is for, and every explanation is rewritten and

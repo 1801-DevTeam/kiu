@@ -44,6 +44,7 @@ type Config struct {
 	RequestBudget   int
 	ActiveDays      int
 	RepoLimit       int
+	StartScreen     bool // logo and computer while the first data arrives
 	AILimits        bool // show how much of the AI subscriptions is used
 	RequireApproval bool // false: ready without an approval, for who works alone
 	Notifications   bool // desktop notification when an agent asks for permission
@@ -61,6 +62,7 @@ func Default() Config {
 		RepoLimit:       30,
 		RequireApproval: true,
 		AILimits:        true,
+		StartScreen:     true,
 		ApprovalRule: CommentRule{
 			SHAPattern: "commit: {sha}",
 			Approve:    "APPROVED: yes",
@@ -126,6 +128,8 @@ func (c *Config) set(k string, v value) error {
 		return asString(v, &c.DeployWorkflow)
 	case "deploy_repos":
 		return asStrings(v, &c.DeployRepos)
+	case "start_screen":
+		return asBool(v, &c.StartScreen)
 	case "ai_limits":
 		return asBool(v, &c.AILimits)
 	case "refresh_seconds":

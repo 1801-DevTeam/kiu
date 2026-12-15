@@ -6,7 +6,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-**Status:** v0.6.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.7.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -78,6 +78,11 @@ into one line per repository. At the bottom, **Actions** (running and queued job
   what went out, when, and whether it worked. It appears once `deploy_workflow` is set (see
   [Deploys](#deploys)); the same state is part of the ready-to-merge rule.
 
+At the start, while the first data arrives, kiu shows its logo and the details of your
+computer: system, model, processor, memory, disk, uptime, shell and terminal. It lasts 2 to 5
+seconds and any key skips it. The computer and user names are left out, and nothing is stored
+or sent. `start_screen = false` turns it off.
+
 Under the totals, one line shows how much of your Claude and Codex subscriptions is used
 (see [AI limits](#ai-limits)).
 
@@ -134,6 +139,7 @@ active_days = 3                  # repositories pushed within this window get Ac
 repo_limit = 30                  # most recently pushed repositories per owner
 stale_hours = 12                 # agent sessions idle this long are marked stale
 notifications = false            # true: desktop notification when an agent asks for permission
+start_screen = true              # false: no logo and computer details at the start
 ai_limits = true                 # false: no line with the Claude and Codex limits
 require_approval = true          # false: a pull request can be ready without an approval
 

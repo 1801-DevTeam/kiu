@@ -123,15 +123,16 @@ reject = "APPROVED: no"
 ```
 
 **Working alone?** GitHub does not let you approve your own pull requests, so with the
-defaults yours never become `ready`. Set `require_approval = false`: green checks, no
-conflicts and, if configured, a green deploy are then enough. A reviewer asking for
-changes, or a GitHub rule that requires a review, still blocks.
+defaults yours never become `ready`. `require_approval = false` drops that one condition.
+All the others stay: green checks, no conflicts, not a draft, a green deploy if configured,
+and nothing GitHub itself refuses. A reviewer asking for changes still blocks.
 
 **Approval by comment** is for reviews that happen outside GitHub's own button, such as a
-review by an AI tool or by yourself. When enabled, a pull request counts as approved if one
-of `authors` wrote a comment with both the `sha_pattern` line, holding the full id of the
-latest commit, and the `approve` text. A new commit needs a new comment; a comment with the
-`reject` text blocks. `kiu` only reads these comments: it never writes them.
+review by an AI tool or by yourself. When enabled, a comment counts if it comes from one of
+`authors` and holds both the `sha_pattern` text, with the full id of the latest commit, and
+the `approve` or `reject` text. For each author only the latest such comment counts, and any
+`reject` wins over the others' approvals. After a new commit the old comments no longer
+count. `kiu` only reads these comments: it never writes them.
 
 ## Agent sessions
 

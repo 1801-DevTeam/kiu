@@ -4,7 +4,7 @@
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
 state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
-**Status:** early development. The plan is in [`.planning/PLAN.md`](.planning/PLAN.md).
+**Status:** early development.
 
 ## Privacy
 

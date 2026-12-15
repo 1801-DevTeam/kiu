@@ -21,7 +21,6 @@ import (
 	"github.com/1801-DevTeam/kiu/internal/desktop"
 	"github.com/1801-DevTeam/kiu/internal/gh"
 	"github.com/1801-DevTeam/kiu/internal/github"
-	"github.com/1801-DevTeam/kiu/internal/machine"
 	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/1801-DevTeam/kiu/internal/output"
 	"github.com/1801-DevTeam/kiu/internal/screen"
@@ -191,12 +190,12 @@ func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor,
 	first := true
 	for {
 		// A new client each time: a cancelled refresh may still be using the old one.
-		var facts []machine.Fact
+		var start [][2]string
 		if first && cfg.StartScreen {
-			facts = machine.Facts()
+			start = cfg.Summary()
 		}
 		first = false
-		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message, facts)
+		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message, start)
 		if err == nil {
 			var again bool
 			if view, again = m.Reload(); !again {
@@ -212,7 +211,7 @@ func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor,
 	}
 }
 
-func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.Client, view, message string, facts []machine.Fact) (*screen.Model, error) {
+func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.Client, view, message string, start [][2]string) (*screen.Model, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fetcher := github.NewFetcher(client, cfg, nil)
@@ -220,10 +219,6 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 	var notify func(title, text string) error
 	if cfg.Notifications {
 		notify = desktop.Notify
-	}
-	watching := strings.Join(cfg.Owners, ", ")
-	if watching == "" {
-		watching = "you and your organisations"
 	}
 	limits := readLimits
 	if !cfg.AILimits {
@@ -251,9 +246,8 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 		Focus:      desktop.Focus,
 		Notify:     notify,
 		Message:    message,
-		Facts:      facts,
+		Start:      start,
 		Version:    version,
-		Watching:   watching,
 		ReadConfig: file.read,
 		SaveConfig: file.save,
 		Send:       func(msg tea.Msg) { p.Send(msg) },

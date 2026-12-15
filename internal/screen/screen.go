@@ -13,7 +13,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/1801-DevTeam/kiu/internal/github"
-	"github.com/1801-DevTeam/kiu/internal/machine"
 	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/1801-DevTeam/kiu/internal/output"
 )
@@ -44,9 +43,9 @@ type Deps struct {
 	ReadConfig func() (string, error)
 	SaveConfig func(string) error
 	Message    string // shown until the first key
-	// Facts about the computer, for the start screen; nil: no start screen.
-	Facts             []machine.Fact
-	Version, Watching string
+	// Start is what the start screen says, as label and value; nil: no start screen.
+	Start   [][2]string
+	Version string
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
 }
@@ -117,7 +116,7 @@ func New(ctx context.Context, d Deps, view string) *Model {
 	if _, ok := output.Views[view]; !ok {
 		view = "all"
 	}
-	m := &Model{d: d, ctx: ctx, view: view, message: d.Message, starting: d.Facts != nil, boxes: []box{
+	m := &Model{d: d, ctx: ctx, view: view, message: d.Message, starting: d.Start != nil, boxes: []box{
 		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple, weight: 2},
 		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood, weight: 2},
 		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning, weight: 3},
@@ -215,7 +214,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	if m.starting && k.String() != "q" && k.Type != tea.KeyCtrlC {
 		m.starting = false
-		return nil
+		if k.String() != "o" { // the settings it shows can be changed at once
+			return nil
+		}
 	}
 	if m.options != nil {
 		return m.optionsKey(k)

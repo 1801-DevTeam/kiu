@@ -9,16 +9,15 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/1801-DevTeam/kiu/internal/github"
-	"github.com/1801-DevTeam/kiu/internal/machine"
 )
 
 func starting(w, h int) *Model {
 	d := (&fake{snap: snap(1)}).deps()
-	d.Facts = []machine.Fact{{Label: "System", Value: "TestOS \x1b[31m1"}, {Label: "CPU", Value: strings.Repeat("long ", 40)}}
-	for len(d.Facts) < 8 { // as many as a computer has
-		d.Facts = append(d.Facts, machine.Fact{Label: "More", Value: "x"})
+	d.Start = [][2]string{{"Watching", "acme \x1b[31m1"}, {"Deploys", strings.Repeat("long ", 40)}}
+	for len(d.Start) < 7 { // as many as Config.Summary gives
+		d.Start = append(d.Start, [2]string{"More", "x"})
 	}
-	d.Version, d.Watching = "v1", "acme"
+	d.Version = "v1"
 	m := New(context.Background(), d, "all")
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m.start()
@@ -39,8 +38,8 @@ func TestStartScreenFits(t *testing.T) {
 			}
 		}
 	}
-	if v := starting(72, 54).View(); !strings.Contains(v, "TestOS 1") || !strings.Contains(v, "kiu v1") || !strings.Contains(v, "acme") {
-		t.Errorf("facts missing:\n%s", v)
+	if v := starting(72, 54).View(); !strings.Contains(v, "acme 1") || !strings.Contains(v, "kiu v1") {
+		t.Errorf("settings missing:\n%s", v)
 	}
 }
 
@@ -69,14 +68,14 @@ func TestStartScreenEnds(t *testing.T) {
 	}
 
 	m = starting(100, 30)
-	m.Update(key("o"))
-	if shown(m) || m.options != nil {
+	m.Update(key("2"))
+	if shown(m) || m.view != "all" {
 		t.Error("a key only skips it")
 	}
 	if _, cmd := starting(100, 30).Update(key("q")); cmd == nil {
 		t.Error("q does not quit")
 	}
 	if m := newModel(t, &fake{snap: snap(1)}, 100, 30); shown(m) {
-		t.Error("shown without facts")
+		t.Error("shown without settings")
 	}
 }

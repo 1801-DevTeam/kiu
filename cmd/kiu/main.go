@@ -30,6 +30,9 @@ import (
 )
 
 // callTimeout bounds every gh call.
+// version is set at build time: -ldflags "-X main.version=v0.1.0".
+var version = "dev"
+
 const callTimeout = 30 * time.Second
 
 // maxHookInput is the largest hook event kiu reads.
@@ -56,11 +59,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
 		fs.PrintDefaults()
 	}
+	showVersion := fs.Bool("version", false, "print the version and exit")
 	once := fs.Bool("once", false, "print one plain-text snapshot and exit")
 	asJSON := fs.Bool("json", false, "print one snapshot as JSON and exit")
 	cfgPath := fs.String("config", "", "config file (default $XDG_CONFIG_HOME/kiu/config.toml)")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, "kiu", version)
+		return 0
 	}
 	// One optional view name, before or after the flags: kiu prs --once.
 	view := "all"

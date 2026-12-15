@@ -148,3 +148,10 @@ func TestHookInstallPrint(t *testing.T) {
 		t.Errorf("without --print: code %d", code)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--version"}, nil, &stdout, &stderr, noGH{}); code != 0 || stdout.String() != "kiu dev\n" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}

@@ -120,7 +120,7 @@ func installHooks(bin string, stdin io.Reader, stdout io.Writer, now time.Time) 
 		return nil
 	}
 	for _, t := range todo {
-		backup, err := t.write(now)
+		backup, err := t.write(now, true)
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.path, err)
 		}
@@ -180,9 +180,9 @@ func (t *target) plan(bin string) error {
 	return err
 }
 
-// write backs the file up and replaces it atomically. It refuses when the file
-// has changed since it was shown. It returns the backup's path.
-func (t *target) write(now time.Time) (backup string, err error) {
+// write replaces the file atomically, after a backup when asked. It refuses when
+// the file has changed since it was read. It returns the backup's path.
+func (t *target) write(now time.Time, keepOld bool) (backup string, err error) {
 	path, mode, gid := t.path, fs.FileMode(0o600), -1 // -1: leave the group alone
 	if t.old != nil {
 		if path, err = filepath.EvalSymlinks(t.path); err != nil { // keep a link a link
@@ -200,7 +200,7 @@ func (t *target) write(now time.Time) (backup string, err error) {
 	if err := t.unchanged(path); err != nil {
 		return "", err
 	}
-	if t.old != nil {
+	if t.old != nil && keepOld {
 		backup = path + ".kiu-backup-" + now.Format("20060102-150405")
 		if err := writeNew(backup, t.old, mode, gid); err != nil {
 			return "", err
@@ -223,11 +223,14 @@ func (t *target) write(now time.Time) (backup string, err error) {
 
 // unchanged reports whether path still holds what plan read.
 func (t *target) unchanged(path string) error {
-	data, err := os.ReadFile(path)
-	if t.old == nil && errors.Is(err, fs.ErrNotExist) || t.old != nil && err == nil && bytes.Equal(data, t.old) {
+	if t.old == nil {
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) { // not even a broken link
+			return nil
+		}
+	} else if data, err := os.ReadFile(path); err == nil && bytes.Equal(data, t.old) {
 		return nil
 	}
-	return errors.New("changed in the meantime; not written, run the command again")
+	return errors.New("changed in the meantime; not written, try again")
 }
 
 // writeNew creates path, which must not exist, and syncs it to disk.

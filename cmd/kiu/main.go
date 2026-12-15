@@ -110,7 +110,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			fmt.Fprintln(stderr, "kiu: the live screen needs a terminal; use --once or --json")
 			return 2
 		}
-		return live(ctx, cfg, client, view, stderr)
+		return live(ctx, cfg, path, exec, view, stderr)
 	}
 
 	code := 0
@@ -169,11 +169,35 @@ func isTerminal(v any) bool {
 	return ok && xterm.IsTerminal(f.Fd())
 }
 
-// live runs the full-screen view until the user quits.
-func live(ctx context.Context, cfg config.Config, client *gh.Client, view string, stderr io.Writer) int {
+// live runs the full-screen view until the user quits, and again from the start
+// each time the options are saved.
+func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor, view string, stderr io.Writer) int {
 	if os.Getenv("NO_COLOR") != "" {
 		lipgloss.SetColorProfile(termenv.Ascii)
 	}
+	message := ""
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		message = "Welcome to kiu. Press o to choose what to watch; the defaults work too."
+	}
+	for {
+		// A new client each time: a cancelled refresh may still be using the old one.
+		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message)
+		if err == nil {
+			var again bool
+			if view, again = m.Reload(); !again {
+				return 0
+			}
+			message = "options saved"
+			cfg, err = config.Load(path)
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "kiu:", err)
+			return 1
+		}
+	}
+}
+
+func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.Client, view, message string) (*screen.Model, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fetcher := github.NewFetcher(client, cfg, nil)
@@ -182,6 +206,7 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 	if cfg.Notifications {
 		notify = desktop.Notify
 	}
+	file := &configFile{target{path: path}}
 	var p *tea.Program
 	m := screen.New(ctx, screen.Deps{
 		// Runs in the background, one refresh at a time.
@@ -195,28 +220,57 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 			fetcher.Progress = progress
 			return fetcher.Refresh(ctx)
 		},
-		Interval: fetcher.Interval,
-		Agents:   func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
-		Now:      time.Now,
-		OpenURL:  desktop.OpenURL,
-		Focus:    desktop.Focus,
-		Notify:   notify,
-		Send:     func(msg tea.Msg) { p.Send(msg) },
+		Interval:   fetcher.Interval,
+		Agents:     func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
+		Now:        time.Now,
+		OpenURL:    desktop.OpenURL,
+		Focus:      desktop.Focus,
+		Notify:     notify,
+		Message:    message,
+		ReadConfig: file.read,
+		SaveConfig: file.save,
+		Send:       func(msg tea.Msg) { p.Send(msg) },
 	}, view)
 	p = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP) // Bubble Tea handles SIGINT and SIGTERM
 	defer signal.Stop(hup)
 	go func() {
-		if _, ok := <-hup; ok {
+		select {
+		case <-hup:
 			p.Quit()
+		case <-ctx.Done():
 		}
 	}()
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, context.Canceled) {
-		fmt.Fprintln(stderr, "kiu:", err)
-		return 1
+		return nil, err
 	}
-	return 0
+	return m, nil
+}
+
+// configFile is the config file while the options screen changes it.
+type configFile struct{ target }
+
+func (f *configFile) read() (string, error) {
+	data, err := os.ReadFile(f.path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(f.path); lerr == nil { // saving would replace the link
+			return "", errors.New("config.toml is a broken symbolic link")
+		}
+		f.old = nil
+		return "", nil
+	}
+	f.old = data
+	return string(data), err
+}
+
+func (f *configFile) save(text string) error {
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
+		return err
+	}
+	f.new = []byte(text)
+	_, err := f.write(time.Now(), false)
+	return err
 }
 
 // goneFor is how long after its last event a session that ended without saying so

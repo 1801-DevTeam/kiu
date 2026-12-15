@@ -254,7 +254,7 @@ func TestInstallRefusesAFileChangedMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, claude, `{"new": 1}`)
-	if _, err := x.write(time.Now()); err == nil || get(t, claude) != `{"new": 1}` {
+	if _, err := x.write(time.Now(), true); err == nil || get(t, claude) != `{"new": 1}` {
 		t.Errorf("err = %v, file %s", err, get(t, claude))
 	}
 }

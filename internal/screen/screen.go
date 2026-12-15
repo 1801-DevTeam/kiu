@@ -38,6 +38,10 @@ type Deps struct {
 	OpenURL func(url string) error
 	Focus   func(pid int) error
 	Notify  func(title, text string) error // nil: notifications are off
+	// ReadConfig returns the text of the config file, SaveConfig replaces it.
+	ReadConfig func() (string, error)
+	SaveConfig func(string) error
+	Message    string // shown until the first key
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
 }
@@ -89,14 +93,21 @@ type Model struct {
 	message   string // result of the last Enter, until the next key
 	view      string
 	visible   []int // boxes on screen in the current view, in focus order
+
+	options *options // the options screen, when open
+	reload  bool     // the options were saved: start again with the new ones
 }
+
+// Reload reports whether the screen closed to start again with new options, and
+// in which view.
+func (m *Model) Reload() (view string, yes bool) { return m.view, m.reload }
 
 // New returns the model; ctx cancels a running refresh when the screen closes.
 func New(ctx context.Context, d Deps, view string) *Model {
 	if _, ok := output.Views[view]; !ok {
 		view = "all"
 	}
-	m := &Model{d: d, ctx: ctx, view: view, boxes: []box{
+	m := &Model{d: d, ctx: ctx, view: view, message: d.Message, boxes: []box{
 		{title: "Agents", sections: []string{output.SecAgents}, accent: colPurple, weight: 2},
 		{title: "Ready to merge", sections: []string{output.SecReady}, accent: colGood, weight: 2},
 		{title: "Pull requests", sections: []string{output.SecPRs}, accent: colRunning, weight: 3},
@@ -170,6 +181,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) key(k tea.KeyMsg) tea.Cmd {
+	if m.options != nil {
+		return m.optionsKey(k)
+	}
 	if m.filtering {
 		switch k.Type {
 		case tea.KeyEnter:
@@ -225,6 +239,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.resetOffsets()
 	case "?":
 		m.help = !m.help
+	case "o":
+		m.openOptions()
 	}
 	return nil
 }
@@ -330,6 +346,9 @@ func (m *Model) View() string {
 	}
 	if w < minWidth || h < minHeight {
 		return ansi.Truncate("terminal too small", w, "…")
+	}
+	if m.options != nil {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.options.view(min(w, 96), h))
 	}
 
 	s := m.snap
@@ -587,7 +606,7 @@ func (m *Model) helpLine(w int) string {
 			tabs = append(tabs, dim.Render(label))
 		}
 	}
-	keys := "q quit · r refresh · tab box · ↑↓ move · enter open · / filter · ? help"
+	keys := "q quit · r refresh · tab box · ↑↓ move · enter open · / filter · o options · ? help"
 	if m.filter != "" {
 		keys = "filter: " + m.filter + " (esc clears) · " + keys
 	}
@@ -603,8 +622,9 @@ func (m *Model) helpLine(w int) string {
 		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
 		"enter      open the page on GitHub, or the terminal of the agent",
 		"↑ ↓ j k    move · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
+		"o          options: what to watch, approvals, notifications, refresh",
 		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
-		"release / deploy shows the last run of deploy_workflow on main; set it in config.toml",
+		"release / deploy shows the last run of deploy_workflow on main; set it in the options",
 	}
 	for i := range full {
 		full[i] = dim.Render(ansi.Truncate(full[i], w, "…"))

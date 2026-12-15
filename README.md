@@ -98,6 +98,7 @@ unless one appears or disappears (Runners, Release / deploy) or an error is show
 | `↑ ↓`, `j k`, `PgUp PgDn`, `g G` | move in the focused box |
 | `enter` | open the selected line |
 | `/` | filter every box (`enter` keeps it, `esc` clears it) |
+| `o` | options |
 | `?` | full help |
 
 `enter` on a pull request, a job or a deploy opens its GitHub page in the browser. On an
@@ -105,8 +106,16 @@ agent it brings its terminal to the front: an iTerm2 or Terminal tab on macOS (t
 time, macOS asks whether kiu may control the terminal), or a pane of the same tmux. With
 other terminals kiu tells you where the session runs.
 
-Optional configuration: `$XDG_CONFIG_HOME/kiu/config.toml` (default
-`~/.config/kiu/config.toml`):
+## Options
+
+Press `o` in the live screen to change the settings: what to watch, approvals,
+notifications, refresh. Each one is explained there, and a value that cannot work is
+refused at once. `s` saves and starts the screen again with the new settings; nothing is
+written before that.
+
+The settings live in `$XDG_CONFIG_HOME/kiu/config.toml` (default
+`~/.config/kiu/config.toml`), which you can also edit by hand. The options screen changes
+only the lines you change and keeps your comments. The file is optional:
 
 ```toml
 owners = ["my-user", "my-org"]   # default: your gh login and its organisations

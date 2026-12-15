@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.0
+
+- **Options screen**: press `o` to change every setting without leaving kiu. Each one is
+  explained and checked as you change it; `s` saves to `config.toml`, keeping your comments,
+  and applies the new settings at once. Without a config file, kiu points to it at the start.
+
 ## v0.4.0
 
 - **Enter opens the selected line**: the GitHub page of a pull request, job or deploy, or

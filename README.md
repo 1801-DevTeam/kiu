@@ -6,7 +6,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-**Status:** v0.5.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.5.2. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -316,4 +316,20 @@ gh release download "$v" -R 1801-DevTeam/kiu -p checksums.txt -O checksums.txt &
 
 ## Licence
 
-MIT
+`kiu` is free and open source, under the [MIT licence](LICENSE). Copyright (c) 2026 [18]01.
+
+- **You may** use it, also at work and in commercial products, change it, share it and sell
+  copies of it.
+- **You must** keep the copyright notice and the licence text in the copies you share.
+- **There is no warranty**: it is provided as is, and the authors are not liable for damage
+  that comes from using it.
+
+This is a summary; the [LICENSE](LICENSE) file is what counts.
+
+The program includes open source software by others, mainly
+[Bubble Tea](https://github.com/charmbracelet/bubbletea) and
+[Lip Gloss](https://github.com/charmbracelet/lipgloss), under the MIT and BSD licences. Their
+texts are in the `NOTICE` file of each release archive, from v0.5.2.
+
+`kiu` is an independent project, not affiliated with GitHub, Anthropic or OpenAI. Their
+names belong to their owners.

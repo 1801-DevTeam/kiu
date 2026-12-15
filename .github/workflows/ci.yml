@@ -36,3 +36,5 @@ jobs:
         run: go test -mod=readonly -race ./...
       - name: build
         run: go build -mod=readonly -o kiu ./cmd/kiu
+      - name: licences of the dependencies
+        run: ./scripts/notice.sh > /dev/null

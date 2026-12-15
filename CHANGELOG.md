@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.2
+
+- **Licences**: each release archive now has a `NOTICE` file with the licences of the
+  software compiled into kiu, and the README explains what the MIT licence allows.
+
 ## v0.5.1
 
 - **The repository is now `1801-DevTeam/kiu`**, like the command. Nothing else changes: the

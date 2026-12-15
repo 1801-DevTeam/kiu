@@ -23,14 +23,12 @@ var logo = []string{
 const by = "by 1801"
 
 var (
-	rainGlyphs = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789") // all one cell wide
-	// From the head of a drop to the end of its tail.
-	rainColors = []lipgloss.AdaptiveColor{
+	glyphs      = []rune("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789") // all one cell wide
+	glyphColors = []lipgloss.AdaptiveColor{
 		{Light: "#14532D", Dark: "#D1FFD6"},
 		{Light: "#15803D", Dark: "#22C55E"},
 		{Light: "#4ADE80", Dark: "#15803D"},
 		{Light: "#86EFAC", Dark: "#14532D"},
-		{Light: "#BBF7D0", Dark: "#0F3D22"},
 	}
 	logoColors = []lipgloss.AdaptiveColor{ // one for each row
 		{Light: "#052E16", Dark: "#FFFFFF"},
@@ -42,59 +40,44 @@ var (
 	colLogo = lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#39FF6A"}
 )
 
-type rainMsg struct{}
+type glyphMsg struct{}
 
-func rain() tea.Cmd {
-	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return rainMsg{} })
+func nextGlyphs() tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return glyphMsg{} })
 }
 
-// drawLogo is the name with who makes it.
-func drawLogo() []string {
-	green := lipgloss.NewStyle().Foreground(colLogo)
+// settled is how many cells on each side of the line under the name have stopped.
+func (m *Model) settled() int {
+	if !m.loaded {
+		return 0
+	}
+	return (m.frame - m.loadedAt) * 2 / 3
+}
+
+// byline is characters that change while the data loads, then stop from the sides
+// to the middle and leave who makes kiu.
+func (m *Model) byline() string {
+	width := len(strings.TrimSpace(logo[0]))
+	end := []rune(lipgloss.PlaceHorizontal(width, lipgloss.Center, by))
+	var out strings.Builder
+	for x, r := range end {
+		color := colLogo
+		if min(x, width-1-x) >= m.settled() {
+			n := x*x*31 + x*17 + m.frame/2*(x%5+3)
+			r, color = glyphs[n%len(glyphs)], glyphColors[(x*7+m.frame/2)%len(glyphColors)]
+		}
+		out.WriteString(lipgloss.NewStyle().Foreground(color).Render(string(r)))
+	}
+	return out.String()
+}
+
+// drawLogo is the name with the line under it.
+func (m *Model) drawLogo() []string {
 	var out []string
 	for i, row := range logo {
 		out = append(out, lipgloss.NewStyle().Foreground(logoColors[i]).Render(strings.ReplaceAll(row, "#", "█")))
 	}
-	return append(out, "", lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, green.Render(by)))
-}
-
-// drop is the character falling at a cell, or a space.
-func drop(x, y, frame int) string {
-	seed := x*x*31 + x*17
-	period := 16 + seed%11 // rows from one drop to the next in this column
-	behind := ((frame+seed-y)%period + period) % period
-	color := (behind + 1) / 2 // the head is one cell, each shade of the tail two
-	if color >= len(rainColors) {
-		return " "
-	}
-	glyph := rainGlyphs[(seed+y*13+frame/4*(x%3))%len(rainGlyphs)]
-	return lipgloss.NewStyle().Foreground(rainColors[color]).Render(string(glyph))
-}
-
-// overRain puts the falling characters on both sides of the text of each line,
-// and one cell away from it.
-func overRain(text string, frame int) string {
-	lines := strings.Split(text, "\n")
-	for y, line := range lines {
-		plain := ansi.Strip(line)
-		width := ansi.StringWidth(plain)
-		from := width - ansi.StringWidth(strings.TrimLeft(plain, " ")) - 1
-		to := ansi.StringWidth(strings.TrimRight(plain, " ")) + 1
-		if strings.TrimSpace(plain) == "" {
-			from, to = width, width
-		}
-		from, to = max(from, 0), min(to, width)
-		var out strings.Builder
-		for x := range from {
-			out.WriteString(drop(x, y, frame))
-		}
-		out.WriteString(ansi.Cut(line, from, to))
-		for x := to; x < width; x++ {
-			out.WriteString(drop(x, y, frame))
-		}
-		lines[y] = out.String()
-	}
-	return strings.Join(lines, "\n")
+	return append(out, "", lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, m.byline()))
 }
 
 // startView draws the logo with the main settings beside it, or below on narrow screens.
@@ -103,7 +86,7 @@ func (m *Model) startView(w, h int) string {
 	text := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#000000", Dark: "#FFFFFF"})
 	frame := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colLogo).Padding(1, 2)
 	fw, fh := frame.GetFrameSize()
-	logoW, art := len(logo[0]), drawLogo()
+	logoW, art := len(logo[0]), m.drawLogo()
 	const gap, labelW = 3, 11
 	rows := max(len(m.d.Start)+1, len(art)) // with the version
 	beside := w >= logoW+gap+labelW+23+fw && h >= rows+2
@@ -140,5 +123,5 @@ func (m *Model) startView(w, h int) string {
 	if lipgloss.Width(body)+fw <= w && lipgloss.Height(body)+fh <= h {
 		body = frame.Render(body)
 	}
-	return overRain(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, body), m.frame)
+	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, body)
 }

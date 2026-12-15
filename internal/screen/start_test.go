@@ -39,40 +39,38 @@ func TestStartScreenFits(t *testing.T) {
 	}
 }
 
-func TestStartScreenMoves(t *testing.T) {
+func TestBylineComesToRest(t *testing.T) {
 	m := starting(72, 54)
 	before := m.View()
-	for range 60 { // every frame keeps its size
-		if _, cmd := m.Update(rainMsg{}); cmd == nil {
-			t.Fatal("the animation stops")
-		}
-		for _, l := range strings.Split(m.View(), "\n") {
+	frame := func() tea.Cmd {
+		_, cmd := m.Update(glyphMsg{})
+		for _, l := range strings.Split(m.View(), "\n") { // every frame keeps its size
 			if ansi.StringWidth(l) != 72 {
 				t.Fatalf("frame %d: %q", m.frame, l)
 			}
 		}
+		return cmd
 	}
-	if m.View() == before || !strings.Contains(before, "by 1801") {
-		t.Error("no animation, or no name under the logo")
-	}
-	m.Update(key("x"))
-	if _, cmd := m.Update(rainMsg{}); cmd != nil {
-		t.Error("the animation goes on after the start screen")
-	}
-}
-
-func TestRainKeepsTextReadable(t *testing.T) {
-	line := "Runners    shown" + strings.Repeat(" ", 40)
-	rained := false
-	for frame := range 40 {
-		got := ansi.Strip(overRain(line, frame))
-		if !strings.HasPrefix(got, "Runners    shown ") {
-			t.Fatalf("frame %d: %q", frame, got)
+	for range 45 {
+		if frame() == nil {
+			t.Fatal("it stops while loading")
 		}
-		rained = rained || strings.TrimSpace(got) != "Runners    shown"
 	}
-	if !rained {
-		t.Error("no rain")
+	if m.View() == before || strings.Contains(m.View(), by) {
+		t.Error("no animation while loading")
+	}
+	m.Update(resultMsg{snap: snap(1)})
+	left := 100
+	for ; left > 0 && frame() != nil; left-- {
+	}
+	if left == 0 || !strings.Contains(m.View(), by) {
+		t.Error("it does not come to rest on the name")
+	}
+
+	m = starting(72, 54)
+	m.Update(key("x"))
+	if _, cmd := m.Update(glyphMsg{}); cmd != nil {
+		t.Error("the animation goes on after the start screen")
 	}
 }
 

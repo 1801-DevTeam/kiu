@@ -103,6 +103,7 @@ type Model struct {
 	starting bool // the start screen is shown
 	loaded   bool // the first refresh is over, well or badly
 	frame    int  // of its animation
+	loadedAt int  // the frame when it was loaded
 
 	options *options // the options screen, when open
 	reload  bool     // the options were saved: start again with the new ones
@@ -141,7 +142,7 @@ func (m *Model) readLimits() {
 // Init starts the first refresh and the 2-second tick.
 func (m *Model) Init() tea.Cmd {
 	if m.starting {
-		return tea.Batch(m.start(), tick(), rain())
+		return tea.Batch(m.start(), tick(), nextGlyphs())
 	}
 	return tea.Batch(m.start(), tick())
 }
@@ -190,22 +191,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.partial = msg.Partial
 			}
 		}
-	case rainMsg:
+	case glyphMsg:
 		if !m.starting {
 			return m, nil // nothing left to animate
 		}
 		m.frame++
-		if m.loaded && m.frame > 600 { // a minute: it stays still if left alone
+		if m.settled() > len(logo[0]) { // it has come to rest
 			return m, nil
 		}
-		return m, rain()
+		return m, nextGlyphs()
 	case openedMsg:
 		if msg.err != nil {
 			m.message = output.Sanitize(msg.err.Error())
 		}
 	case resultMsg:
 		m.refreshing, m.partial, m.refreshErr = false, nil, msg.err
-		m.loaded = true
+		if !m.loaded {
+			m.loaded, m.loadedAt = true, m.frame
+		}
 		if msg.err == "" {
 			m.snap, m.refreshedAt = msg.snap, m.d.Now()
 		}

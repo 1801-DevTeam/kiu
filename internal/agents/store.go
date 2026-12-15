@@ -26,6 +26,7 @@ type Session struct {
 	Agent     string    `json:"agent"`
 	ID        string    `json:"id"` // hash of agent and session id
 	CWD       string    `json:"cwd"`
+	Title     string    `json:"title,omitempty"`
 	State     State     `json:"state"`
 	Tool      string    `json:"tool,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -132,21 +133,23 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 	if ev.Remove {
 		return s.remove(n)
 	}
-	if ev.ToolDone || ev.State == NeedsPermission && ev.Tool == "" {
-		cur, err := s.read(n)
+	if !ev.HasTitle {
+		cur, err := s.read(n) // nothing recorded yet: an empty session
+		ev.Title = cur.Title
 		waiting := err == nil && cur.State == NeedsPermission && cur.Tool != ""
-		if ev.ToolDone {
+		switch {
+		case ev.ToolDone:
 			if waiting && cur.Tool != ev.Tool {
 				// shortcut: two parallel calls of the same tool look alike, because
 				// PermissionRequest carries no tool_use_id; match ids if it ever does.
 				return nil // a parallel tool ended; this one still waits
 			}
 			ev.Tool = ""
-		} else if waiting {
+		case waiting && ev.State == NeedsPermission && ev.Tool == "":
 			ev.Tool = cur.Tool // permission_prompt repeats the request without the tool
 		}
 	}
-	data, err := json.Marshal(Session{Agent: ev.Agent, ID: strings.TrimSuffix(n, fileExt), CWD: ev.CWD,
+	data, err := json.Marshal(Session{Agent: ev.Agent, ID: strings.TrimSuffix(n, fileExt), CWD: ev.CWD, Title: ev.Title,
 		State: ev.State, Tool: ev.Tool, UpdatedAt: now.UTC()})
 	if err != nil {
 		return err
@@ -299,7 +302,7 @@ func (s *Store) read(n string) (Session, error) {
 		!knownState(sess.State) {
 		return Session{}, errMalformed
 	}
-	sess.CWD, sess.Tool = cleanCWD(sess.CWD), cleanTool(sess.Tool)
+	sess.CWD, sess.Tool, sess.Title = cleanCWD(sess.CWD), cleanTool(sess.Tool), cleanTitle(sess.Title)
 	return sess, nil
 }
 

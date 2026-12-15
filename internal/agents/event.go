@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/1801-DevTeam/kiucli/internal/output"
 )
 
 // State is what a session is doing.
@@ -40,24 +42,28 @@ type Event struct {
 	CWD       string
 	State     State
 	Tool      string
-	ToolDone  bool // a tool ended: clears the wait for that tool
+	ToolDone  bool   // a tool ended: clears the wait for that tool
+	Title     string // the name the user gave the session
+	HasTitle  bool   // Title is current, even when empty; otherwise keep the stored one
 	Remove    bool
 }
 
 const (
-	maxCWD  = 4096
-	maxTool = 100
+	maxCWD   = 4096
+	maxTool  = 100
+	maxTitle = 100
 )
 
 // hookInput is the stdin shape shared by Claude Code and Codex hooks. Only these
-// fields are decoded: free text such as prompts, messages and tool input is never
-// read into memory structures that could be stored.
+// fields are decoded: prompts, messages and tool input are never read into memory
+// structures that could be stored. The only free text is the session title.
 type hookInput struct {
 	SessionID        string `json:"session_id"`
 	CWD              string `json:"cwd"`
 	Event            string `json:"hook_event_name"`
 	NotificationType string `json:"notification_type"`
 	ToolName         string `json:"tool_name"`
+	SessionTitle     string `json:"session_title"` // Claude Code: set with /rename or --name
 }
 
 // ParseHook parses a Claude Code or Codex hook event read from stdin. ok is
@@ -82,6 +88,11 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 		ev.State, ev.Tool, ev.ToolDone = Working, cleanTool(in.ToolName), true
 	case "UserPromptSubmit":
 		ev.State = Working
+		// Claude Code documents session_title here: absent means no custom title.
+		// Codex documents none.
+		if agent == "claude" {
+			ev.Title, ev.HasTitle = cleanTitle(in.SessionTitle), true
+		}
 	case "Stop":
 		ev.State = TurnFinished
 	case "SessionEnd":
@@ -109,6 +120,15 @@ func ParseCodexNotify(arg string) (Event, bool) {
 func cleanCWD(s string) string {
 	if len(s) > maxCWD || !utf8.ValidString(s) {
 		return ""
+	}
+	return s
+}
+
+// cleanTitle makes the title one short line of printable text.
+func cleanTitle(s string) string {
+	s = strings.Join(strings.Fields(output.Sanitize(s)), " ")
+	if r := []rune(s); len(r) > maxTitle {
+		s = strings.TrimSpace(string(r[:maxTitle]))
 	}
 	return s
 }

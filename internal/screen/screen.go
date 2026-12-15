@@ -31,7 +31,7 @@ type Deps struct {
 	Refresh func(ctx context.Context, progress func(github.Progress)) model.Snapshot
 	// Interval is the delay after a refresh before the next one.
 	Interval func() time.Duration
-	Agents   func(now time.Time) ([]model.Agent, bool, string) // sessions, hooks seen, error
+	Agents   func(now time.Time) ([]model.Agent, model.Hooks, string) // sessions, hooks, error
 	Now      func() time.Time
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
@@ -69,7 +69,7 @@ type Model struct {
 	next          time.Time
 	agents        []model.Agent
 	agentsErr     string
-	hooksSeen     bool
+	hooks         model.Hooks
 
 	boxes     []box
 	focus     int
@@ -94,7 +94,7 @@ func New(ctx context.Context, d Deps, view string) *Model {
 		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink},
 	}}
 	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
-	m.agents, m.hooksSeen, m.agentsErr = d.Agents(d.Now())
+	m.agents, m.hooks, m.agentsErr = d.Agents(d.Now())
 	return m
 }
 
@@ -130,7 +130,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m, m.key(msg)
 	case tickMsg:
-		m.agents, m.hooksSeen, m.agentsErr = m.d.Agents(m.d.Now())
+		m.agents, m.hooks, m.agentsErr = m.d.Agents(m.d.Now())
 		cmds := []tea.Cmd{tick()}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
@@ -264,7 +264,7 @@ func (m *Model) View() string {
 	if m.partial != nil {
 		s = *m.partial
 	}
-	s.Agents, s.HooksSeen, s.AgentsError = m.agents, m.hooksSeen, m.agentsErr
+	s.Agents, s.Hooks, s.AgentsError = m.agents, m.hooks, m.agentsErr
 	now := m.d.Now()
 	rows := output.Rows(s, now)
 	if m.refreshErr != "" {
@@ -275,7 +275,7 @@ func (m *Model) View() string {
 		kept := rows[:0:0]
 		for _, r := range rows {
 			if r.Section == output.SecNotice ||
-				strings.Contains(strings.ToLower(r.Status+" "+r.Ref+" "+r.Title+" "+r.Reason), f) {
+				strings.Contains(strings.ToLower(r.Status+" "+r.Ref+" "+r.Title+" "+r.Reason+" "+r.Where), f) {
 				kept = append(kept, r)
 			}
 		}
@@ -593,7 +593,7 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 
 // paintCells colours a formatted row so the eye finds the state: the status
 // word (bold) and the reason in the tone's colour, the reference bold, the
-// age dimmed, the title plain. Dimmed rows are dimmed whole.
+// age and the folder dimmed, the title plain. Dimmed rows are dimmed whole.
 func paintCells(r output.Row, cells []output.Cell) string {
 	tone, hasTone := toneColor[r.Tone]
 	dim := lipgloss.NewStyle().Foreground(colDim)
@@ -612,7 +612,7 @@ func paintCells(r output.Row, cells []output.Cell) string {
 			st = st.Foreground(tone)
 		case c.Kind == output.KRef:
 			st = st.Bold(true)
-		case c.Kind == output.KAge:
+		case c.Kind == output.KAge || c.Kind == output.KWhere:
 			st = dim
 		}
 		parts[i] = st.Render(c.Text)

@@ -60,8 +60,8 @@ func (f *fake) deps() Deps {
 			return f.snap
 		},
 		Interval: func() time.Duration { return time.Minute },
-		Agents: func(time.Time) ([]model.Agent, bool, string) {
-			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, true, ""
+		Agents: func(time.Time) ([]model.Agent, model.Hooks, string) {
+			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, model.HooksSeen, ""
 		},
 		Now:  func() time.Time { return t0 },
 		Send: func(m tea.Msg) { f.mu.Lock(); f.sent = append(f.sent, m); f.mu.Unlock() },

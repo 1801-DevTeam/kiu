@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -59,6 +60,7 @@ var ViewNames = []string{"all", "prs", "agents", "ci"}
 
 // Row is one row of a section, already sanitised. Status, Ref, Reason and Age
 // are aligned columns; Title takes the remaining width and is cut with "…".
+// Where, dimmed at the end, is the first to give way.
 type Row struct {
 	Section string
 	Status  string
@@ -67,6 +69,7 @@ type Row struct {
 	Title   string
 	Reason  string
 	Age     string
+	Where   string // "Claude · folder", for a session that has a name
 }
 
 // Summary holds the counts shown in the header.
@@ -188,6 +191,7 @@ const (
 	KTitle
 	KReason
 	KAge
+	KWhere
 	KNote // a free-text row
 )
 
@@ -218,7 +222,7 @@ func Format(rows []Row, width int) []string {
 
 // FormatCells is Format, keeping the columns apart so they can be coloured.
 func FormatCells(rows []Row, width int) [][]Cell {
-	var ws, wr, wn, wa, wt int
+	var ws, wr, wn, wa, wt, ww, wwMin int
 	for _, r := range rows {
 		if r.Status == "" && r.Ref == "" {
 			continue
@@ -228,6 +232,15 @@ func FormatCells(rows []Row, width int) [][]Cell {
 		wr = max(wr, ansi.StringWidth(r.Ref))
 		wn = max(wn, ansi.StringWidth(r.Reason))
 		wa = max(wa, ansi.StringWidth(r.Age))
+		ww = max(ww, ansi.StringWidth(r.Where))
+		wwMin = max(wwMin, ansi.StringWidth(whereText(r.Where, 1)))
+	}
+	if width > 0 && ww > 0 { // the folder goes first, then the agent's name
+		room := width - ws - wr - wt - wn - wa - 2*5
+		ww = min(ww, max(room, wwMin))
+		if width < 60 {
+			ww = 0
+		}
 	}
 	out := make([][]Cell, 0, len(rows))
 	for _, r := range rows {
@@ -252,17 +265,21 @@ func FormatCells(rows []Row, width int) [][]Cell {
 		if wa > 0 {
 			right = append(right, Cell{KAge, padLeft(r.Age, wa)})
 		}
+		if ww > 0 {
+			right = append(right, Cell{KWhere, pad(whereText(r.Where, ww), ww)})
+		}
 		title := r.Title
 		if width > 0 {
 			roomFor := func() int { return width - cellsWidth(left) - cellsWidth(right) - 2*(len(left)+len(right)) }
 			// Rows without a status word (agents) say what happens in the title:
-			// the reference is cut so the title keeps up to 24 cells.
-			want := min(ansi.StringWidth(title), 24)
+			// the reference is cut so the title keeps 24 to 34 cells ("— waiting for
+			// your approval: Bash"), the same on every row to keep the columns aligned.
+			want := min(wt, max(24, min(34, width*3/5)))
 			cutRef := func() {
 				if room := roomFor(); ws == 0 && room < want && len(left) > 0 {
 					last := &left[len(left)-1]
 					keep := max(ansi.StringWidth(last.Text)-(want-room), 1)
-					last.Text = pad(ansi.Truncate(strings.TrimRight(last.Text, " "), keep, "…"), keep)
+					last.Text = pad(cutName(strings.TrimRight(last.Text, " "), keep), keep)
 				}
 			}
 			cutRef()
@@ -286,6 +303,26 @@ func FormatCells(rows []Row, width int) [][]Cell {
 		out = append(out, cells)
 	}
 	return out
+}
+
+// whereText fits "Claude · folder" in w cells: the folder is cut, then dropped.
+func whereText(where string, w int) string {
+	agent, folder, ok := strings.Cut(where, " · ")
+	if room := w - ansi.StringWidth(agent) - 3; ok && room >= 4 {
+		return agent + " · " + ansi.Truncate(folder, room, "…")
+	}
+	return agent
+}
+
+var idSuffix = regexp.MustCompile(` \([0-9a-f]{4}\)$`)
+
+// cutName cuts a session's name but keeps the id that tells it from its twin.
+func cutName(s string, w int) string {
+	id := idSuffix.FindString(s)
+	if ansi.StringWidth(s) <= w || w < len(id)+4 {
+		return ansi.Truncate(s, w, "…")
+	}
+	return ansi.Truncate(strings.TrimSuffix(s, id), w-len(id), "…") + id
 }
 
 func cellsWidth(cells []Cell) int {
@@ -646,7 +683,8 @@ func skipEscape(rs []rune, i int) int {
 
 // agentRows reads like sentences, "Claude · kiucli  — waiting for your approval:
 // Bash  4m": permission requests first, then finished turns,
-// each group oldest first; sessions still working and stale ones last.
+// each group oldest first; sessions still working and stale ones last. A session
+// with a name shows the name first and the agent and folder last.
 func agentRows(s model.Snapshot, now time.Time) []Row {
 	rank := map[string]int{"needs_permission": 0, "turn_finished": 1}
 	order := func(a model.Agent) int {
@@ -666,21 +704,29 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 		}
 		return a.UpdatedAt.Compare(b.UpdatedAt)
 	})
-	same := map[string]int{}
-	for _, a := range list {
-		same[a.Agent+"\x00"+a.Project]++
-	}
-	var out []Row
-	for _, a := range list {
+	names := func(a model.Agent) (name, where string) {
 		project := ansi.Truncate(Sanitize(a.Project), 24, "…") // a long folder name must not push the state off the line
 		if project == "" {
 			project = "-"
 		}
-		name := agentName(a.Agent) + " · " + project
-		if same[a.Agent+"\x00"+a.Project] > 1 && a.ID != "" { // several sessions in one folder
+		where = agentName(a.Agent) + " · " + project
+		if title := ansi.Truncate(Sanitize(a.Title), 32, "…"); title != "" {
+			return title, where
+		}
+		return where, ""
+	}
+	same := map[string]int{}
+	for _, a := range list {
+		name, _ := names(a)
+		same[name]++
+	}
+	var out []Row
+	for _, a := range list {
+		name, where := names(a)
+		if same[name] > 1 && a.ID != "" { // same name, or several sessions in one folder
 			name += " (" + Sanitize(a.ID[:min(4, len(a.ID))]) + ")"
 		}
-		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now)}
+		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now), Where: where}
 		switch a.State {
 		case "needs_permission":
 			row.Title, row.Tone = "— waiting for your approval", Alert
@@ -700,8 +746,11 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 	switch {
 	case s.AgentsError != "":
 		out = append([]Row{{Section: SecAgents, Tone: Warn, Title: "error: " + Sanitize(s.AgentsError)}}, out...)
-	case len(out) == 0 && s.HooksSeen:
+	case len(out) == 0 && s.Hooks == model.HooksSeen:
 		out = append(out, Row{Section: SecAgents, Tone: Dim, Title: "no agent waiting"})
+	case len(out) == 0 && s.Hooks == model.HooksInstalled:
+		out = append(out, Row{Section: SecAgents, Tone: Dim,
+			Title: "agents connected, no event yet — restart open sessions and send a prompt"})
 	case len(out) == 0:
 		out = append(out, Row{Section: SecAgents, Tone: Dim,
 			Title: "agents not connected yet — run: kiu hook install"})

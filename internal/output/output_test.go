@@ -3,7 +3,6 @@ package output
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/charmbracelet/x/ansi"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/1801-DevTeam/kiucli/internal/approval"
 	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestSanitize(t *testing.T) {
@@ -265,7 +265,7 @@ func TestSingleOwnerShortNames(t *testing.T) {
 }
 
 func TestAgentRows(t *testing.T) {
-	s := model.Snapshot{GeneratedAt: now, HooksSeen: true, Agents: []model.Agent{
+	s := model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen, Agents: []model.Agent{
 		{Agent: "claude", ID: "aaaa1111", Project: "flows", State: "turn_finished", UpdatedAt: now.Add(-time.Minute)},
 		{Agent: "codex", ID: "bbbb", Project: "ri", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Minute)},
 		{Agent: "claude", ID: "cccc2222", Project: "flows", State: "working", UpdatedAt: now},
@@ -292,7 +292,7 @@ func TestAgentRows(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	empty := Rows(model.Snapshot{GeneratedAt: now, HooksSeen: true}, now)
+	empty := Rows(model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen}, now)
 	if empty[0].Section != SecAgents || empty[0].Title != "no agent waiting" {
 		t.Errorf("empty with hooks: %+v", empty[0])
 	}
@@ -315,6 +315,69 @@ func TestNarrowAgentRowKeepsState(t *testing.T) {
 		}
 		if w >= 50 && !strings.HasSuffix(line, "4m") {
 			t.Errorf("width %d lost the age: %q", w, line)
+		}
+	}
+}
+
+func titledSnapshot() model.Snapshot {
+	long := "Migrazione fatturazione elettronica clienti 2027"
+	return model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen, Agents: []model.Agent{
+		{Agent: "claude", ID: "aaaa1111", Title: "Pro Recruinterest", Project: "recruinterest", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
+		{Agent: "claude", ID: "bbbb2222", Title: long, Project: "mvp-commerciale", State: "turn_finished", UpdatedAt: now.Add(-5 * time.Hour)},
+		{Agent: "claude", ID: "cccc3333", Title: long, Project: "mvp-commerciale", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Hour)},
+		{Agent: "codex", ID: "dddd4444", Project: "web-app", State: "turn_finished", UpdatedAt: now.Add(-time.Hour)},
+		{Agent: "claude", ID: "eeee5555", Project: "kiucli", State: "working", UpdatedAt: now},
+	}}
+}
+
+func TestAgentTitles(t *testing.T) {
+	for _, width := range []int{0, 120, 80, 62, 58, 40} {
+		var b strings.Builder
+		if err := Text(&b, titledSnapshot(), width, "agents"); err != nil {
+			t.Fatal(err)
+		}
+		out := b.String()
+		_, body, _ := strings.Cut(out, "AGENTS\n")
+		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+		col := -1
+		for _, l := range lines {
+			if width > 0 && ansi.StringWidth(l) > width {
+				t.Errorf("%d: too wide: %q", width, l)
+			}
+			at := ansi.StringWidth(l[:strings.Index(l, " — ")])
+			if col >= 0 && at != col {
+				t.Errorf("%d: columns not aligned:\n%s", width, body)
+			}
+			col = at
+		}
+		for _, want := range []string{"(bbbb)", "(cccc)"} { // twins stay apart unless very narrow
+			if width != 40 && !strings.Contains(out, want) {
+				t.Errorf("%d: no %s:\n%s", width, want, out)
+			}
+		}
+		if width == 0 && !strings.Contains(out, "Pro Recruinterest ") || width >= 62 && !strings.Contains(lines[0], "Claude") {
+			t.Errorf("%d: name or agent missing:\n%s", width, out)
+		}
+		if width != 40 && !strings.Contains(lines[0], "waiting for your approval: Bash") {
+			t.Errorf("%d: the state must not be cut:\n%s", width, out)
+		}
+	}
+}
+
+func TestAgentTitleInJSONAndHookStates(t *testing.T) {
+	var b strings.Builder
+	if err := JSON(&b, titledSnapshot()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"title": "Pro Recruinterest"`) || strings.Count(b.String(), `"title"`) != 3 {
+		t.Errorf("JSON:\n%s", b.String())
+	}
+	for h, want := range map[model.Hooks]string{
+		model.HooksNone: "run: kiu hook install", model.HooksInstalled: "no event yet", model.HooksSeen: "no agent waiting",
+	} {
+		rows := Rows(model.Snapshot{GeneratedAt: now, Hooks: h}, now)
+		if !slices.ContainsFunc(rows, func(r Row) bool { return r.Section == SecAgents && strings.Contains(r.Title, want) }) {
+			t.Errorf("hooks %d: no %q in %+v", h, want, rows)
 		}
 	}
 }

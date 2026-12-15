@@ -1,4 +1,4 @@
-# kiucli
+# kiu
 
 `kiu` is a terminal screen, in the spirit of btop, that shows everything currently
 waiting on you: AI agent sessions waiting for a human, pull requests and their approval
@@ -6,7 +6,7 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 
 ![kiu: agents, pull requests ready to merge or blocked, Actions, runners and deploys on one screen](docs/kiu.png)
 
-**Status:** v0.4.0. macOS and Linux, github.com only (not GitHub Enterprise Server).
+**Status:** v0.5.1. macOS and Linux, github.com only (not GitHub Enterprise Server).
 
 ## Privacy
 
@@ -33,8 +33,8 @@ state, GitHub Actions runs, self-hosted runners and the latest deploys.
 With [Homebrew](https://brew.sh):
 
 ```sh
-brew tap 1801-devteam/kiucli https://github.com/1801-DevTeam/kiucli
-brew install 1801-devteam/kiucli/kiu
+brew tap 1801-devteam/kiu https://github.com/1801-DevTeam/kiu
+brew install 1801-devteam/kiu/kiu
 kiu hook install
 ```
 
@@ -266,7 +266,7 @@ v=v0.4.0
 os=$(uname -s | tr 'A-Z' 'a-z')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="kiu_${v}_${os}_${arch}"
-gh release download "$v" -R 1801-DevTeam/kiucli -p "$a.tar.gz" -p checksums.txt --clobber &&
+gh release download "$v" -R 1801-DevTeam/kiu -p "$a.tar.gz" -p checksums.txt --clobber &&
   grep " $a.tar.gz\$" checksums.txt > kiu.sha256 &&
   if command -v shasum >/dev/null; then shasum -a 256 -c kiu.sha256; else sha256sum -c kiu.sha256; fi &&
   tar -xzf "$a.tar.gz" &&
@@ -285,14 +285,14 @@ usually `~/.bashrc` on Linux).
 The macOS binaries are not signed. If macOS blocks the downloaded file, remove the
 quarantine flag after checking the checksum: `xattr -d com.apple.quarantine ~/.local/bin/kiu`.
 
-Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiucli/cmd/kiu@latest`.
+Or build from source (Go 1.25 or later): `go install github.com/1801-DevTeam/kiu/cmd/kiu@latest`.
 Go puts it in `~/go/bin` (or `$GOBIN`), which must be on your `PATH`.
 
 ## Uninstall
 
 First delete the entries that run `kiu hook` from `~/.claude/settings.json`,
 `~/.codex/hooks.json` and `~/.codex/config.toml`. Then remove the program with
-`brew uninstall kiu && brew untap 1801-devteam/kiucli`, or delete the binary if you
+`brew uninstall kiu && brew untap 1801-devteam/kiu`, or delete the binary if you
 installed it by hand. Last, delete the folders `~/.config/kiu` and `~/.local/state/kiu`.
 
 If you set `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, look in
@@ -309,7 +309,7 @@ it is merged, `brew` keeps installing the previous version:
 
 ```sh
 v=vX.Y.Z
-gh release download "$v" -R 1801-DevTeam/kiucli -p checksums.txt -O checksums.txt &&
+gh release download "$v" -R 1801-DevTeam/kiu -p checksums.txt -O checksums.txt &&
   scripts/formula.sh "$v" < checksums.txt > Formula/kiu.rb.new &&
   mv Formula/kiu.rb.new Formula/kiu.rb && rm checksums.txt
 ```

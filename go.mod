@@ -1,4 +1,4 @@
-module github.com/1801-DevTeam/kiucli
+module github.com/1801-DevTeam/kiu
 
 go 1.25
 

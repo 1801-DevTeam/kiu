@@ -18,13 +18,13 @@ darwin_arm64=$(sha darwin_arm64)
 darwin_amd64=$(sha darwin_amd64)
 linux_arm64=$(sha linux_arm64)
 linux_amd64=$(sha linux_amd64)
-url="https://github.com/1801-DevTeam/kiucli/releases/download/$version/kiu_$version"
+url="https://github.com/1801-DevTeam/kiu/releases/download/$version/kiu_$version"
 
 cat <<RUBY
 # Written by scripts/formula.sh after each release; do not edit by hand.
 class Kiu < Formula
   desc "Terminal screen of what waits on you: AI agents, pull requests, CI"
-  homepage "https://github.com/1801-DevTeam/kiucli"
+  homepage "https://github.com/1801-DevTeam/kiu"
   license "MIT"
 
   depends_on "gh"

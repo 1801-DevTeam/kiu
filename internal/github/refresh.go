@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/1801-DevTeam/kiucli/internal/approval"
-	"github.com/1801-DevTeam/kiucli/internal/config"
-	"github.com/1801-DevTeam/kiucli/internal/gh"
-	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/approval"
+	"github.com/1801-DevTeam/kiu/internal/config"
+	"github.com/1801-DevTeam/kiu/internal/gh"
+	"github.com/1801-DevTeam/kiu/internal/model"
 )
 
 // MaxBackoff caps the refresh interval while GitHub is rate limiting.

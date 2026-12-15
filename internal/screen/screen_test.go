@@ -15,9 +15,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
-	"github.com/1801-DevTeam/kiucli/internal/approval"
-	"github.com/1801-DevTeam/kiucli/internal/github"
-	"github.com/1801-DevTeam/kiucli/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/approval"
+	"github.com/1801-DevTeam/kiu/internal/github"
+	"github.com/1801-DevTeam/kiu/internal/model"
 )
 
 var t0 = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)

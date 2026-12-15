@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.1
+
+- **The repository is now `1801-DevTeam/kiu`**, like the command. Nothing else changes: the
+  old addresses and an existing Homebrew installation keep working. New installations use
+  `brew tap 1801-devteam/kiu https://github.com/1801-DevTeam/kiu` and
+  `brew install 1801-devteam/kiu/kiu`; from source, the module is
+  `github.com/1801-DevTeam/kiu`.
+
 ## v0.5.0
 
 - **Options screen**: press `o` to change every setting without leaving kiu. Each one is

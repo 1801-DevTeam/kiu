@@ -198,7 +198,7 @@ func (s *Store) remove(n string) error {
 // lock serialises hooks and the clean-up across processes. It gives up after
 // about 100 ms, so a hook never holds the agent back.
 func (s *Store) lock() (unlock func(), ok bool) {
-	f, err := s.root.OpenFile(".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	f, err := s.root.Open(".") // the directory itself: no extra file
 	if err != nil {
 		return func() {}, false
 	}

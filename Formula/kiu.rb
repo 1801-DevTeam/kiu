@@ -8,23 +8,23 @@ class Kiu < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.5.0/kiu_v0.5.0_darwin_arm64.tar.gz"
-      sha256 "9d8c27e4b0e405fae76a542d3323c6c1ae0a13be5521d567c8bbbb99b79ee6c9"
+      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.6.1/kiu_v0.6.1_darwin_arm64.tar.gz"
+      sha256 "9f3cf20eb37c712374e9528fa96597012679857f21c49439d73e7c3bbbf2e641"
     end
     on_intel do
-      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.5.0/kiu_v0.5.0_darwin_amd64.tar.gz"
-      sha256 "b64dc8339d617704af80173632bb54bb50d131f558c9ffbe00ac6b2e5989a8c2"
+      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.6.1/kiu_v0.6.1_darwin_amd64.tar.gz"
+      sha256 "e194533231eb43ce728e3bd3db61da781f6ef23cb2e0a08665945afdfd8ca74a"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.5.0/kiu_v0.5.0_linux_arm64.tar.gz"
-      sha256 "f1e01b407552151c0c0ff383b4bfe4e653ce67fc8b4a7c6849fef23706942588"
+      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.6.1/kiu_v0.6.1_linux_arm64.tar.gz"
+      sha256 "22019ef1ea75526a6de30e801d15a89c8877fe962db697bea17a70aa4a44ebfd"
     end
     on_intel do
-      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.5.0/kiu_v0.5.0_linux_amd64.tar.gz"
-      sha256 "ece3320d8ee22eeedbf72c507dfafe4f2c48c7b510797bffa9d2aded3af9bbf3"
+      url "https://github.com/1801-DevTeam/kiu/releases/download/v0.6.1/kiu_v0.6.1_linux_amd64.tar.gz"
+      sha256 "f673aad23209a59e6ff3c04185c8b540208b49b832d31998046fd1ca918ca6cb"
     end
   end
 

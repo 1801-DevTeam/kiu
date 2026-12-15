@@ -157,7 +157,8 @@ func (m *Model) startView(w, h int) string {
 	if m.loaded {
 		state = "Ready · press any key · o options"
 	}
-	body = lipgloss.JoinVertical(lipgloss.Center, body, "", text.Render(ansi.Truncate(state, w-2, "…")))
+	foot := min(58, w-2) // fixed, so that the frame does not change size
+	body = lipgloss.JoinVertical(lipgloss.Center, body, "", lipgloss.PlaceHorizontal(foot, lipgloss.Center, text.Render(ansi.Truncate(state, foot, "…"))))
 	if lipgloss.Width(body)+fw <= w && lipgloss.Height(body)+fh <= h {
 		body = frame.Render(body)
 	}

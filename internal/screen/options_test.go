@@ -35,8 +35,8 @@ func TestOptionsEditAndSave(t *testing.T) {
 	for _, r := range ", me" {
 		press(m, string(r))
 	}
-	press(m, "enter", "tab", "tab", "enter") // Approval: require approval off
-	press(m, "tab", "tab")                   // Refresh: one step more
+	press(m, "enter", "tab", "tab", "enter") // Ready rules: require approval off
+	press(m, "tab", "tab")                   // Screen: one step more
 	m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	if v := m.View(); !strings.Contains(v, "‹ 90 ›") || !strings.Contains(v, "not saved yet") {
 		t.Fatalf("change not shown:\n%s", v)

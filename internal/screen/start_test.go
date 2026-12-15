@@ -96,6 +96,7 @@ func TestStartScreenWaitsForAKey(t *testing.T) {
 	}
 
 	m = starting(100, 40)
+	m.d.ReadConfig = func() (string, error) { return "", nil }
 	m.Update(key("o"))
 	if m.starting || m.options == nil {
 		t.Error("o does not open the options")

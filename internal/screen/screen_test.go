@@ -60,8 +60,8 @@ func (f *fake) deps() Deps {
 			return f.snap
 		},
 		Interval: func() time.Duration { return time.Minute },
-		Agents: func(time.Time) ([]model.Agent, string) {
-			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, ""
+		Agents: func(time.Time) ([]model.Agent, bool, string) {
+			return []model.Agent{{Agent: "claude", Project: "api", State: "needs_permission", Tool: "Bash", UpdatedAt: t0}}, true, ""
 		},
 		Now:  func() time.Time { return t0 },
 		Send: func(m tea.Msg) { f.mu.Lock(); f.sent = append(f.sent, m); f.mu.Unlock() },
@@ -131,7 +131,7 @@ func TestViewContent(t *testing.T) {
 	for _, want := range []string{
 		"1 agents waiting", "1 ready to merge", "3 blocked", "1 running",
 		"╭─ Agents 1 ", "╭─ Ready to merge 1 ", "╭─ Pull requests 3 ", "╭─ Actions 1 ", "╭─ Runners 1 ", "╭─ Release / deploy 1 ",
-		"needs permission  claude  api", "ready  acme/api#1", "failing  acme/api#100", "conflicts",
+		"Claude · api  — waiting for your approval: Bash", "ready  acme/api#1", "failing  acme/api#100", "conflicts",
 		"running  acme/api  CI · main", "q quit",
 	} {
 		if !strings.Contains(v, want) {
@@ -309,9 +309,9 @@ func TestViewKeys(t *testing.T) {
 	m := newModel(t, f, 140, 40)
 	refresh(m, m.start())
 	for key_, want := range map[string][]string{
-		"2": {"Ready to merge", "Pull requests"},
+		"2": {"Agents", "Ready to merge", "Pull requests"},
 		"3": {"Agents"},
-		"4": {"Actions", "Runners", "Release / deploy"},
+		"4": {"Agents", "Actions", "Runners", "Release / deploy"},
 		"1": {"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"},
 	} {
 		m.Update(key(key_))

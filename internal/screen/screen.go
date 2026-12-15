@@ -31,7 +31,7 @@ type Deps struct {
 	Refresh func(ctx context.Context, progress func(github.Progress)) model.Snapshot
 	// Interval is the delay after a refresh before the next one.
 	Interval func() time.Duration
-	Agents   func(now time.Time) ([]model.Agent, string)
+	Agents   func(now time.Time) ([]model.Agent, bool, string) // sessions, hooks seen, error
 	Now      func() time.Time
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
@@ -69,6 +69,7 @@ type Model struct {
 	next          time.Time
 	agents        []model.Agent
 	agentsErr     string
+	hooksSeen     bool
 
 	boxes     []box
 	focus     int
@@ -93,7 +94,7 @@ func New(ctx context.Context, d Deps, view string) *Model {
 		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink},
 	}}
 	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
-	m.agents, m.agentsErr = d.Agents(d.Now())
+	m.agents, m.hooksSeen, m.agentsErr = d.Agents(d.Now())
 	return m
 }
 
@@ -129,7 +130,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m, m.key(msg)
 	case tickMsg:
-		m.agents, m.agentsErr = m.d.Agents(m.d.Now())
+		m.agents, m.hooksSeen, m.agentsErr = m.d.Agents(m.d.Now())
 		cmds := []tea.Cmd{tick()}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
@@ -263,7 +264,7 @@ func (m *Model) View() string {
 	if m.partial != nil {
 		s = *m.partial
 	}
-	s.Agents, s.AgentsError = m.agents, m.agentsErr
+	s.Agents, s.HooksSeen, s.AgentsError = m.agents, m.hooksSeen, m.agentsErr
 	now := m.d.Now()
 	rows := output.Rows(s, now)
 	if m.refreshErr != "" {
@@ -366,11 +367,11 @@ func (m *Model) layout(w int, content [][]output.Row) [][]int {
 	var layout [][]int
 	switch m.view {
 	case "prs":
-		layout = [][]int{{1}, {2}}
+		layout = [][]int{{0, 1}, {2}}
 	case "agents":
 		layout = [][]int{{0}}
 	case "ci":
-		layout = [][]int{{3}, {4, 5}}
+		layout = [][]int{{0}, {3}, {4, 5}}
 	default:
 		layout = [][]int{{0, 1}, {2}, {3, 4, 5}}
 	}
@@ -562,7 +563,7 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 
 	items := 0
 	for _, r := range rows {
-		if r.Status != "" { // notes are not counted
+		if r.Status != "" || r.Ref != "" { // notes are not counted
 			items++
 		}
 	}
@@ -599,7 +600,10 @@ func paintCells(r output.Row, cells []output.Cell) string {
 			st = dim
 		case c.Kind == output.KStatus && hasTone:
 			st = st.Foreground(tone).Bold(true)
-		case (c.Kind == output.KReason || c.Kind == output.KNote) && hasTone:
+		case (c.Kind == output.KReason || c.Kind == output.KNote || (c.Kind == output.KTitle && r.Section == output.SecAgents)) && hasTone:
+			if r.Tone == output.Alert { // a permission request is the strongest signal on screen
+				st = st.Bold(true)
+			}
 			st = st.Foreground(tone)
 		case c.Kind == output.KRef:
 			st = st.Bold(true)

@@ -73,7 +73,7 @@ func TestText(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"kiu — 1 agents waiting · 1 ready to merge · 1 blocked · 1 running · quota 4000/5000",
-		"AGENTS\n  needs permission  claude  api-server  Bash  4m\n",
+		"AGENTS\n  Claude · api-server  — waiting for your approval: Bash  4m\n",
 		"READY TO MERGE\n  ready  acme/api#104  Add login  1h\n",
 		"blocked  acme/api#105  Refactor  approval outdated  3h",
 		"PULL REQUESTS\n  acme: showing 30 of 57 repositories\n",
@@ -153,7 +153,7 @@ func TestEmptyStates(t *testing.T) {
 	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
 	var agents bool
 	for _, r := range rows {
-		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "hooks"))
+		agents = agents || (r.Section == SecAgents && strings.Contains(r.Title, "kiu hook install --print"))
 		if r.Section == SecDeploys {
 			t.Errorf("release/deploy must be left out when nothing is tracked: %+v", r)
 		}
@@ -175,9 +175,9 @@ func TestDraftNotRepeated(t *testing.T) {
 
 func TestViews(t *testing.T) {
 	for view, want := range map[string][]string{
-		"prs":    {"READY TO MERGE", "PULL REQUESTS"},
+		"prs":    {"AGENTS", "READY TO MERGE", "PULL REQUESTS"},
 		"agents": {"AGENTS"},
-		"ci":     {"ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
+		"ci":     {"AGENTS", "ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
 	} {
 		var b bytes.Buffer
 		Text(&b, snapshot(), 0, view)
@@ -261,5 +261,43 @@ func TestSingleOwnerShortNames(t *testing.T) {
 	}
 	if out := b.String(); !strings.Contains(out, "ready  api#104") || strings.Contains(out, "acme/api") {
 		t.Errorf("single owner must drop the owner prefix:\n%s", out)
+	}
+}
+
+func TestAgentRows(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, HooksSeen: true, Agents: []model.Agent{
+		{Agent: "claude", ID: "aaaa1111", Project: "flows", State: "turn_finished", UpdatedAt: now.Add(-time.Minute)},
+		{Agent: "codex", ID: "bbbb", Project: "ri", State: "waiting_input", UpdatedAt: now.Add(-2 * time.Minute)},
+		{Agent: "claude", ID: "cccc2222", Project: "flows", State: "working", UpdatedAt: now},
+		{Agent: "claude", ID: "dddd", Project: "kiucli", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
+		{Agent: "claude", ID: "eeee", Project: "old", State: "needs_permission", UpdatedAt: now.Add(-time.Hour), Stale: true},
+	}}
+	var got []string
+	for _, r := range Rows(s, now) {
+		if r.Section == SecAgents {
+			got = append(got, r.Ref+" "+r.Title+" "+r.Age)
+		}
+	}
+	want := []string{
+		"Claude · kiucli — waiting for your approval: Bash 1m",
+		"Codex · ri — waiting for your answer 2m",
+		"Claude · flows (aaaa) — finished, your turn 1m",
+		"Claude · flows (cccc) — working 0s",
+		"Claude · old — waiting for your approval (no recent activity) 1h",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	empty := Rows(model.Snapshot{GeneratedAt: now, HooksSeen: true}, now)
+	if empty[0].Section != SecAgents || empty[0].Title != "no agent waiting" {
+		t.Errorf("empty with hooks: %+v", empty[0])
+	}
+}
+
+func TestAgentsInEveryView(t *testing.T) {
+	for _, v := range ViewNames {
+		if !slices.Contains(Views[v], SecAgents) {
+			t.Errorf("view %s has no agents", v)
+		}
 	}
 }

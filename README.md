@@ -91,6 +91,21 @@ reject = "APPROVED: no"
 on you. Add it as a hook; it always exits 0, prints nothing and never answers a
 permission request, so it cannot change what the agent does.
 
+`kiu hook install --print` prints the settings below with the full path of your `kiu`
+binary, ready to paste. It does not change any file.
+
+The Agents box is always on screen, first, in every view. Each line reads as a sentence,
+with how long the agent has been waiting:
+
+```
+Claude · kiucli  — waiting for your approval: Bash   4m
+Codex · web-app  — waiting for your answer           9m
+Claude · flows   — finished, your turn               1h
+```
+
+Permission requests come first, in the strongest colour. The name is the project folder
+and the agent; several sessions in one folder get a short id suffix.
+
 **Claude Code** — in `~/.claude/settings.json`:
 
 ```json
@@ -113,7 +128,8 @@ notify = ["kiu", "hook", "codex"]
 
 and in `~/.codex/hooks.json` (same format as Claude Code's `hooks` object), for
 permission requests and session state: `PermissionRequest`, `UserPromptSubmit`, `Stop`
-and `SessionEnd`, each running `kiu hook codex`.
+and `SessionEnd`, each running `kiu hook codex`. Codex runs new hooks only after you
+approve them with `/hooks`.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session

@@ -24,7 +24,9 @@ type Snapshot struct {
 	GeneratedAt time.Time `json:"generated_at"`
 	Agents      []Agent   `json:"agents"`
 	AgentsError string    `json:"agents_error,omitempty"`
-	GitHubError string    `json:"github_error,omitempty"` // gh missing or logged out
+	// HooksSeen is false until an agent hook has recorded anything on this machine.
+	HooksSeen   bool   `json:"hooks_seen"`
+	GitHubError string `json:"github_error,omitempty"` // gh missing or logged out
 	// Partial marks a snapshot shown while Actions and deploys are still read.
 	Partial   bool      `json:"-"`
 	RateLimit RateLimit `json:"rate_limit"`
@@ -36,6 +38,7 @@ type Snapshot struct {
 // Agent is an AI agent session, as recorded by `kiu hook`.
 type Agent struct {
 	Agent     string    `json:"agent"`
+	ID        string    `json:"id"`      // hash of the session id, never the id itself
 	Project   string    `json:"project"` // base name of the session's directory
 	State     string    `json:"state"`
 	Text      string    `json:"text"` // synthesised by kiu, never agent text

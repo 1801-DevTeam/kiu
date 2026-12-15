@@ -71,7 +71,7 @@ func TestHookThenOnceShowsAgentsWithoutGH(t *testing.T) {
 		t.Errorf("code %d", code)
 	}
 	text := out.String()
-	for _, want := range []string{"2 agents waiting", "needs permission  claude  api-server  Bash", "finished          codex   web-app", "GitHub: the GitHub CLI (gh) was not found"} {
+	for _, want := range []string{"2 agents waiting", "Claude · api-server  — waiting for your approval: Bash", "Codex · web-app      — finished, your turn", "GitHub: the GitHub CLI (gh) was not found"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
@@ -118,5 +118,33 @@ func TestHookReportsUnsafeDirectoryButExitsZero(t *testing.T) {
 	msg := hookRun(t, []string{"claude"}, `{"session_id":"a","hook_event_name":"Stop"}`)
 	if !strings.Contains(msg, "world-writable") || strings.Count(msg, "\n") != 1 {
 		t.Errorf("stderr %q", msg)
+	}
+}
+
+func TestHookInstallPrint(t *testing.T) {
+	out := hookSettings("/Users/a b/bin/kiu")
+	for _, want := range []string{
+		`"command": "'/Users/a b/bin/kiu' hook claude"`,
+		`"command": "'/Users/a b/bin/kiu' hook codex"`,
+		`notify = ["/Users/a b/bin/kiu","hook","codex"]`,
+		`"PermissionRequest": [{ "matcher": "*"`,
+		"/hooks",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in:\n%s", want, out)
+		}
+	}
+	// Each JSON block must parse.
+	for _, part := range strings.Split(out, "\n# ")[1:] {
+		if i := strings.Index(part, "{"); i >= 0 && !strings.Contains(part[:i], "config.toml") {
+			var v map[string]any
+			if err := json.Unmarshal([]byte(part[i:]), &v); err != nil {
+				t.Errorf("block does not parse: %v\n%s", err, part)
+			}
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"hook", "install"}, nil, &stdout, &stderr, noGH{}); code != 2 {
+		t.Errorf("without --print: code %d", code)
 	}
 }

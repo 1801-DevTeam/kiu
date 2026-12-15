@@ -49,9 +49,9 @@ const (
 // Views name the sections each view shows. "all" is the default.
 var Views = map[string][]string{
 	"all":    {SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys},
-	"prs":    {SecNotice, SecReady, SecPRs},
+	"prs":    {SecNotice, SecAgents, SecReady, SecPRs}, // agents waiting stay in sight in every view
 	"agents": {SecNotice, SecAgents},
-	"ci":     {SecNotice, SecActions, SecRunners, SecDeploys},
+	"ci":     {SecNotice, SecAgents, SecActions, SecRunners, SecDeploys},
 }
 
 // ViewNames lists the views in key order (1, 2, 3, 4).
@@ -388,36 +388,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 	}
 
 	// Agents.
-	if s.AgentsError != "" {
-		note(SecAgents, Warn, "error: "+Sanitize(s.AgentsError))
-	}
-	for _, a := range s.Agents {
-		row := Row{Section: SecAgents, Ref: Sanitize(a.Agent), Age: age(a.UpdatedAt, now)}
-		row.Title = Sanitize(a.Project)
-		if row.Title == "" {
-			row.Title = "-"
-		}
-		switch a.State {
-		case "needs_permission":
-			row.Status, row.Tone = "needs permission", Alert
-			if a.Tool != "" {
-				row.Reason = Sanitize(a.Tool)
-			}
-		case "waiting_input":
-			row.Status, row.Tone = "waiting", Warn
-		case "turn_finished":
-			row.Status, row.Tone = "finished", Warn
-		default:
-			row.Status, row.Tone = "working", Running
-		}
-		if a.Stale {
-			row.Status, row.Tone = row.Status+" (stale)", Dim
-		}
-		out = append(out, row)
-	}
-	if len(s.Agents) == 0 && s.AgentsError == "" {
-		note(SecAgents, Dim, "no agent sessions — set up the hooks described in the README")
-	}
+	out = append(out, agentRows(s, now)...)
 
 	// Pull requests.
 	for _, o := range s.Owners {
@@ -472,7 +443,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 	}
 	// Dependabot last, one row per repository, so it does not bury the rest.
 	out = append(out, bots...)
-	if !s.Partial && !slices.ContainsFunc(out, func(r Row) bool { return r.Section == SecReady }) {
+	if !s.Partial && s.GitHubError == "" && !slices.ContainsFunc(out, func(r Row) bool { return r.Section == SecReady }) {
 		note(SecReady, Dim, "nothing ready to merge")
 	}
 
@@ -650,4 +621,81 @@ func skipEscape(rs []rune, i int) int {
 		return len(rs) - 1
 	}
 	return i + 1 // two-character sequence
+}
+
+// agentRows reads like sentences, "Claude · kiucli  — waiting for your approval:
+// Bash  4m": permission requests first, then questions, then finished turns,
+// each group oldest first; sessions still working and stale ones last.
+func agentRows(s model.Snapshot, now time.Time) []Row {
+	rank := map[string]int{"needs_permission": 0, "waiting_input": 1, "turn_finished": 2}
+	order := func(a model.Agent) int {
+		r, ok := rank[a.State]
+		if !ok {
+			r = 3
+		}
+		if a.Stale {
+			r += 4
+		}
+		return r
+	}
+	list := slices.Clone(s.Agents)
+	slices.SortStableFunc(list, func(a, b model.Agent) int {
+		if d := order(a) - order(b); d != 0 {
+			return d
+		}
+		return a.UpdatedAt.Compare(b.UpdatedAt)
+	})
+	same := map[string]int{}
+	for _, a := range list {
+		same[a.Agent+"\x00"+a.Project]++
+	}
+	var out []Row
+	for _, a := range list {
+		project := Sanitize(a.Project)
+		if project == "" {
+			project = "-"
+		}
+		name := agentName(a.Agent) + " · " + project
+		if same[a.Agent+"\x00"+a.Project] > 1 && a.ID != "" { // several sessions in one folder
+			name += " (" + Sanitize(a.ID[:min(4, len(a.ID))]) + ")"
+		}
+		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now)}
+		switch a.State {
+		case "needs_permission":
+			row.Title, row.Tone = "— waiting for your approval", Alert
+			if a.Tool != "" {
+				row.Title += ": " + Sanitize(a.Tool)
+			}
+		case "waiting_input":
+			row.Title, row.Tone = "— waiting for your answer", Warn
+		case "turn_finished":
+			row.Title, row.Tone = "— finished, your turn", Good
+		default:
+			row.Title, row.Tone = "— working", Running
+		}
+		if a.Stale {
+			row.Title, row.Tone = row.Title+" (no recent activity)", Dim
+		}
+		out = append(out, row)
+	}
+	switch {
+	case s.AgentsError != "":
+		out = append([]Row{{Section: SecAgents, Tone: Warn, Title: "error: " + Sanitize(s.AgentsError)}}, out...)
+	case len(out) == 0 && s.HooksSeen:
+		out = append(out, Row{Section: SecAgents, Tone: Dim, Title: "no agent waiting"})
+	case len(out) == 0:
+		out = append(out, Row{Section: SecAgents, Tone: Dim,
+			Title: "agents not connected yet — run kiu hook install --print and add what it shows"})
+	}
+	return out
+}
+
+func agentName(a string) string {
+	switch a {
+	case "claude":
+		return "Claude"
+	case "codex":
+		return "Codex"
+	}
+	return Sanitize(a)
 }

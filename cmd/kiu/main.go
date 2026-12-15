@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,6 +40,9 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Executor) int {
+	if len(args) > 1 && args[0] == "hook" && args[1] == "install" {
+		return hookInstall(args[2:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "hook" {
 		return hook(args[1:], stdin, stderr, time.Now())
 	}
@@ -46,7 +50,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci] [--once | --json] [--config file]\n"+
-			"       kiu hook claude|codex\n\n"+
+			"       kiu hook claude|codex\n"+
+			"       kiu hook install --print   (prints the hook settings to add; changes nothing)\n\n"+
 			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
 			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
 		fs.PrintDefaults()
@@ -120,7 +125,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			fmt.Fprint(stderr, "\r\x1b[K")
 		}
 	}
-	snap.Agents, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
+	snap.Agents, snap.HooksSeen, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
 
 	if *asJSON {
 		err = output.JSON(stdout, snap)
@@ -178,7 +183,7 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 			return fetcher.Refresh(ctx)
 		},
 		Interval: fetcher.Interval,
-		Agents:   func(now time.Time) ([]model.Agent, string) { return readAgents(now, cfg.StaleAfter) },
+		Agents:   func(now time.Time) ([]model.Agent, bool, string) { return readAgents(now, cfg.StaleAfter) },
 		Now:      time.Now,
 		Send:     func(msg tea.Msg) { p.Send(msg) },
 	}, view)
@@ -199,33 +204,33 @@ func live(ctx context.Context, cfg config.Config, client *gh.Client, view string
 }
 
 // readAgents lists the recorded agent sessions. A missing directory means none.
-func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, string) {
+func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, bool, string) {
 	out := []model.Agent{}
 	dir, err := agents.DefaultDir()
 	if err != nil {
-		return out, err.Error()
+		return out, false, err.Error()
 	}
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return out, ""
+		return out, false, "" // no hook has run yet
 	}
 	store, err := agents.Open(dir, false)
 	if err != nil {
-		return out, err.Error()
+		return out, true, err.Error()
 	}
 	defer store.Close()
 	list, err := store.List(now, staleAfter)
 	if err != nil {
-		return out, err.Error()
+		return out, true, err.Error()
 	}
 	for _, s := range list {
 		project := ""
 		if s.CWD != "" {
 			project = filepath.Base(s.CWD)
 		}
-		out = append(out, model.Agent{Agent: s.Agent, Project: project, State: string(s.State),
+		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Project: project, State: string(s.State),
 			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale})
 	}
-	return out, ""
+	return out, true, ""
 }
 
 // hook records one agent event. It always exits 0 and prints nothing on stdout,
@@ -274,4 +279,53 @@ func recordHook(args []string, stdin io.Reader, now time.Time) error {
 	}
 	defer store.Close()
 	return store.Apply(ev, now)
+}
+
+// hookInstall prints the settings that connect Claude Code and Codex to kiu.
+// It never writes them: the user adds them where they belong.
+func hookInstall(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || args[0] != "--print" {
+		fmt.Fprintln(stderr, "usage: kiu hook install --print\nkiu does not change your settings: it prints what to add.")
+		return 2
+	}
+	bin := "kiu"
+	if exe, err := os.Executable(); err == nil && filepath.IsAbs(exe) && !strings.Contains(exe, "go-build") {
+		bin = exe // the full path works even when kiu is not on the hook's PATH
+	}
+	fmt.Fprint(stdout, hookSettings(bin))
+	return 0
+}
+
+func hookSettings(bin string) string {
+	group := func(agent string, matcher bool) string {
+		cmd, _ := json.Marshal(shellQuote(bin) + " hook " + agent)
+		m := ""
+		if matcher {
+			m = `"matcher": "*", `
+		}
+		return `[{ ` + m + `"hooks": [{ "type": "command", "command": ` + string(cmd) + ` }] }]`
+	}
+	hooks := func(agent string, events []string) string {
+		var lines []string
+		for _, e := range events {
+			lines = append(lines, fmt.Sprintf("    %-20s %s", `"`+e+`":`, group(agent, e == "PermissionRequest")))
+		}
+		return "{\n  \"hooks\": {\n" + strings.Join(lines, ",\n") + "\n  }\n}\n"
+	}
+	notify, _ := json.Marshal([]string{bin, "hook", "codex"})
+	return "# Claude Code: merge into ~/.claude/settings.json\n" +
+		hooks("claude", []string{"Notification", "PermissionRequest", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		"\n# Codex: add to ~/.codex/config.toml (finished turns)\n" +
+		"notify = " + string(notify) + "\n" +
+		"\n# Codex: merge into ~/.codex/hooks.json, then approve the hooks in Codex with /hooks\n" +
+		hooks("codex", []string{"PermissionRequest", "UserPromptSubmit", "Stop", "SessionEnd"}) +
+		"\n# kiu only records the state of each session; it never answers for you.\n"
+}
+
+// shellQuote quotes a path for the shell the hook command runs in.
+func shellQuote(p string) string {
+	if strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+") == "" {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }

@@ -336,6 +336,15 @@ func TestBoxesKeepTheirSize(t *testing.T) {
 	}
 }
 
+func TestNoRepositoriesIsCompleteData(t *testing.T) {
+	f := &fake{snap: model.Snapshot{GeneratedAt: t0, Owners: []model.Owner{{Login: "acme", Status: model.Status{LastGood: t0}}}}}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	if v := m.View(); strings.Contains(v, "Runners") || strings.Contains(v, "Release / deploy") {
+		t.Errorf("empty boxes must go once GitHub was read:\n%s", v)
+	}
+}
+
 func TestViewKeys(t *testing.T) {
 	f := &fake{snap: snap(2)}
 	m := newModel(t, f, 140, 40)

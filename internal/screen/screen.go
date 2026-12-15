@@ -4,6 +4,7 @@ package screen
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -262,8 +263,11 @@ func (m *Model) View() string {
 	}
 
 	s := m.snap
-	loading := len(m.snap.Repos) == 0 // nothing read yet, or the first refresh failed
-	if m.partial != nil && loading {  // later refreshes keep the complete data until the new one is
+	// Nothing read yet, or the first refresh failed. No repositories after a good
+	// read is a complete answer, not loading.
+	loading := len(m.snap.Repos) == 0 &&
+		!slices.ContainsFunc(m.snap.Owners, func(o model.Owner) bool { return !o.Status.LastGood.IsZero() })
+	if m.partial != nil && loading { // later refreshes keep the complete data until the new one is
 		s = *m.partial
 	}
 	s.Agents, s.Hooks, s.AgentsError = m.agents, m.hooks, m.agentsErr

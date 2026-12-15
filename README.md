@@ -201,8 +201,10 @@ For **Codex**, in `~/.codex/hooks.json` with the same format: `PermissionRequest
 `kiu hook codex`. Codex versions without hooks can only report finished turns, with
 `notify = ["kiu", "hook", "codex"]` in `~/.codex/config.toml`.
 
-Known limit: agents do not say which call a permission request belongs to. If two calls of
-the same tool run in parallel, the end of one clears the wait of the other.
+Known limits: agents send no event when you approve a request, so the line keeps saying
+`waiting for your approval` until that tool ends, which for a long command can take a while.
+They also do not say which call a request belongs to: if two calls of the same tool run in
+parallel, the end of one clears the wait of the other.
 
 **What is stored**, per session, in `$XDG_STATE_HOME/kiu/agents/` (default
 `~/.local/state/kiu/agents/`, mode 0700, files 0600): the agent, a hash of the session

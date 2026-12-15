@@ -53,7 +53,8 @@ defaults yours never become ready: turn off "Require approval" in the options
 ## Documentation
 
 - [The screen](docs/screen.md): boxes, views, colours and keys
-- [Options](docs/options.md): the settings, the rules for "ready" and the deploys
+- [Actions, runners and deploys](docs/actions.md): how to set them up and read them
+- [Options](docs/options.md): the settings and the rules for "ready"
 - [Agents](docs/agents.md): connecting Claude Code and Codex, what is stored, AI limits
 - [Install by hand, uninstall](docs/install.md)
 - [Releasing](docs/releasing.md), for maintainers, and the [changelog](CHANGELOG.md)

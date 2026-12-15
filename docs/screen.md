@@ -7,12 +7,7 @@ into one line per repository. At the bottom, **Actions** (running and queued job
 **Runners** and **Release / deploy** side by side (stacked on terminals narrower than
 100 columns).
 
-- **Runners** lists self-hosted runners only: GitHub-hosted ones cannot be listed, and
-  reading self-hosted ones needs admin access. The box is hidden when there are none
-  or access is denied; `runners = false` in the config skips them entirely.
-- **Release / deploy** shows, per repository, the last run of the workflow that deploys:
-  what went out, when, and whether it worked. It appears once `deploy_workflow` is set (see
-  [Deploys](options.md#deploys)); the same state is part of the ready-to-merge rule.
+[Actions, runners and deploys](actions.md) explains how to set up and read these three boxes.
 
 ## Start screen
 

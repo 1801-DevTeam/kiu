@@ -55,26 +55,7 @@ count. `kiu` only reads these comments: it never writes them.
 
 ## Deploys
 
-`deploy_workflow` is the workflow file that deploys most of your repositories, from their
-default branch. `deploy_repos` lists the exceptions, each as `owner/repo: file`, with
-`@branch` when it deploys from another branch, or `@*` when it runs on any branch or tag:
-
-```toml
-deploy_workflow = "deploy.yml"
-deploy_repos = ["my-org/site: publish.yml", "my-org/app: deploy.yml@production", "my-org/tool: release.yml@*"]
-```
-
-```
-deployed   site  Fix the contact form                                   2h
-deploying  app   Faster search (#12)                                    1m  production
-released   tool  Faster start                                           3d  v1.2.0
-never      new   deploy.yml has never run on main
-missing    old   no depoly.yml here: check deploy_repos in the options
-```
-
-Workflows with `release` in their file name read `released`: they publish a program rather
-than a site. A repository listed in `deploy_repos` is shown even when nothing was pushed in
-the last `active_days`. When it deploys from one other branch, that deploy does not hold the
-pull requests into the rest.
+`deploy_workflow` and `deploy_repos` tell kiu which workflow deploys each repository: see
+[Actions, runners and deploys](actions.md#deploys).
 
 [Back to the README](../README.md)

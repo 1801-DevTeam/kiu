@@ -79,9 +79,12 @@ func overRain(text string, frame int) string {
 	lines := strings.Split(text, "\n")
 	for y, line := range lines {
 		var full []bool // by cell
-		for _, r := range ansi.Strip(line) {
-			for range ansi.StringWidth(string(r)) {
-				full = append(full, r != ' ')
+		for i, word := range strings.Split(ansi.Strip(line), " ") {
+			if i > 0 {
+				full = append(full, false)
+			}
+			for range ansi.StringWidth(word) { // whole words: an emoji can be many runes
+				full = append(full, true)
 			}
 		}
 		last := -1 // the last cell with text

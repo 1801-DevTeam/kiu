@@ -13,7 +13,7 @@ import (
 
 func starting(w, h int) *Model {
 	d := (&fake{snap: snap(1)}).deps()
-	d.Start = [][2]string{{"Watching", "acme \x1b[31m1"}, {"Wide", "日本語 team"}, {"Deploys", strings.Repeat("long ", 40)}}
+	d.Start = [][2]string{{"Watching", "acme \x1b[31m1"}, {"Wide", "日本語 🇮🇹 ☺️ team"}, {"Deploys", strings.Repeat("long ", 40)}}
 	for len(d.Start) < 7 { // as many as Config.Summary gives
 		d.Start = append(d.Start, [2]string{"More", "x"})
 	}

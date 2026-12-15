@@ -13,7 +13,7 @@ import (
 
 func starting(w, h int) *Model {
 	d := (&fake{snap: snap(1)}).deps()
-	d.Start = [][2]string{{"Watching", "acme \x1b[31m1"}, {"Deploys", strings.Repeat("long ", 40)}}
+	d.Start = [][2]string{{"Watching", "acme \x1b[31m1"}, {"Wide", "日本語 team"}, {"Deploys", strings.Repeat("long ", 40)}}
 	for len(d.Start) < 7 { // as many as Config.Summary gives
 		d.Start = append(d.Start, [2]string{"More", "x"})
 	}
@@ -50,8 +50,8 @@ func TestStartScreenMoves(t *testing.T) {
 		if _, cmd := m.Update(rainMsg{}); cmd == nil {
 			t.Fatal("the animation stops")
 		}
-		for _, l := range drawLogo(m.frame) {
-			if ansi.StringWidth(l) != len(logo[0]) {
+		for _, l := range strings.Split(m.View(), "\n") {
+			if ansi.StringWidth(l) != 72 {
 				t.Fatalf("frame %d: %q", m.frame, l)
 			}
 		}
@@ -62,6 +62,21 @@ func TestStartScreenMoves(t *testing.T) {
 	m.Update(startMsg{last: true})
 	if _, cmd := m.Update(rainMsg{}); cmd != nil {
 		t.Error("the animation goes on after the start screen")
+	}
+}
+
+func TestRainKeepsTextReadable(t *testing.T) {
+	line := "Runners    shown" + strings.Repeat(" ", 40)
+	rained := false
+	for frame := range 40 {
+		got := ansi.Strip(overRain(line, frame))
+		if !strings.HasPrefix(got, "Runners    shown ") {
+			t.Fatalf("frame %d: %q", frame, got)
+		}
+		rained = rained || strings.TrimSpace(got) != "Runners    shown"
+	}
+	if !rained {
+		t.Error("no rain")
 	}
 }
 

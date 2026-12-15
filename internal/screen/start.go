@@ -20,15 +20,13 @@ const (
 
 type startMsg struct{ last bool }
 
-// The name, on a field of falling characters; a # is a solid cell.
+// The name; a # is a solid cell.
 var logo = []string{
-	"                                  ",
 	"    ###  ###  ######  ###  ###    ",
 	"    ### ###    ####   ###  ###    ",
 	"    ######     ####   ###  ###    ",
 	"    ### ###    ####   ########    ",
 	"    ###  ###  ######   ######     ",
-	"                                  ",
 }
 
 const by = "by 1801"
@@ -52,31 +50,71 @@ func rain() tea.Cmd {
 	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return rainMsg{} })
 }
 
-// drawLogo is one frame of the animation.
-func drawLogo(frame int) []string {
-	solid := lipgloss.NewStyle().Foreground(colLogo).Render("█")
+// drawLogo is the name with who makes it.
+func drawLogo() []string {
+	green := lipgloss.NewStyle().Foreground(colLogo)
 	var out []string
-	for y, row := range logo {
-		var line strings.Builder
-		for x := range row {
-			// A drop falls in each column, with its own start and pause.
-			period := len(logo) + len(rainColors) + x*7%5
-			behind := (frame+x*x*5+x*3)%period - y // cells behind the head
-			switch {
-			case row[x] == '#':
-				line.WriteString(solid)
-			case behind < 0 || behind >= len(rainColors),
-				x > 0 && row[x-1] == '#' || x < len(row)-1 && row[x+1] == '#': // keeps the letters sharp
-				line.WriteByte(' ')
-			default:
-				glyph := rainGlyphs[(x*31+y*17+frame/3*(x%3))%len(rainGlyphs)]
-				line.WriteString(lipgloss.NewStyle().Foreground(rainColors[behind]).Render(string(glyph)))
+	for _, row := range logo {
+		out = append(out, green.Render(strings.ReplaceAll(row, "#", "█")))
+	}
+	return append(out, "", lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, green.Render(by)))
+}
+
+// drop is the character falling at a cell, or a space.
+func drop(x, y, frame int) string {
+	seed := x*x*31 + x*17
+	period := 16 + seed%11 // rows from one drop to the next in this column
+	behind := ((frame+seed-y)%period + period) % period
+	color := (behind + 1) / 2 // the head is one cell, each shade of the tail two
+	if color >= len(rainColors) {
+		return " "
+	}
+	glyph := rainGlyphs[(seed+y*13+frame/4*(x%3))%len(rainGlyphs)]
+	return lipgloss.NewStyle().Foreground(rainColors[color]).Render(string(glyph))
+}
+
+// overRain puts the falling characters behind text, but not next to a word nor in
+// a short gap between two: "Runners 9 shown" would read as a value.
+func overRain(text string, frame int) string {
+	lines := strings.Split(text, "\n")
+	for y, line := range lines {
+		var full []bool // by cell
+		for _, r := range ansi.Strip(line) {
+			for range ansi.StringWidth(string(r)) {
+				full = append(full, r != ' ')
 			}
 		}
-		out = append(out, line.String())
+		last := -1 // the last cell with text
+		for x := range full {
+			if !full[x] {
+				continue
+			}
+			if last >= 0 && x-last <= 6 {
+				for i := last; i < x; i++ {
+					full[i] = true
+				}
+			}
+			last = x
+		}
+		free := func(x int) bool {
+			return !full[x] && (x == 0 || !full[x-1]) && (x == len(full)-1 || !full[x+1])
+		}
+		var out strings.Builder
+		for x := 0; x < len(full); {
+			if free(x) {
+				out.WriteString(drop(x, y, frame))
+				x++
+				continue
+			}
+			from := x
+			for x < len(full) && !free(x) {
+				x++
+			}
+			out.WriteString(ansi.Cut(line, from, x))
+		}
+		lines[y] = out.String()
 	}
-	label := lipgloss.NewStyle().Foreground(colLogo).Render(by)
-	return append(out, lipgloss.PlaceHorizontal(len(logo[0]), lipgloss.Center, label))
+	return strings.Join(lines, "\n")
 }
 
 // startTimers end the start screen.
@@ -90,8 +128,8 @@ func startTimers() tea.Cmd {
 // startView draws the logo with the main settings beside it, or below on narrow screens.
 func (m *Model) startView(w, h int) string {
 	dim := lipgloss.NewStyle().Foreground(colDim)
-	logoW, art := len(logo[0]), drawLogo(m.frame)
-	const gap, labelW = 2, 11
+	logoW, art := len(logo[0]), drawLogo()
+	const gap, labelW = 3, 11
 	rows := max(len(m.d.Start)+1, len(art)) // with the version
 	beside := w >= logoW+gap+labelW+24 && h >= rows+2
 	room := w - 2
@@ -119,5 +157,5 @@ func (m *Model) startView(w, h int) string {
 		state = p
 	}
 	body = lipgloss.JoinVertical(lipgloss.Center, body, "", dim.Render(ansi.Truncate(state+" · o options · any key to skip", w-2, "…")))
-	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, body)
+	return overRain(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, body), m.frame)
 }

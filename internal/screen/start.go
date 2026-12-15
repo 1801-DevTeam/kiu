@@ -48,7 +48,8 @@ func (m *Model) startView(w, h int) string {
 		art = append(art, lipgloss.NewStyle().Foreground(logoColors[i]).Bold(true).Render(l))
 	}
 	const gap, labelW = 4, 10
-	beside := w >= logoW+gap+labelW+24
+	rows := len(m.d.Facts) + 2 // with the version and what is watched
+	beside := w >= logoW+gap+labelW+24 && h >= rows+2
 	room := w - 2
 	if beside {
 		room = w - logoW - gap - 2

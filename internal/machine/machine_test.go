@@ -26,6 +26,14 @@ func TestFacts(t *testing.T) {
 	}
 }
 
+func TestWithinGivesUp(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	if got := within(time.Millisecond, func() string { <-stuck; return "late" }); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestSpan(t *testing.T) {
 	for d, want := range map[time.Duration]string{50 * time.Hour: "2d 2h", 61 * time.Minute: "1h 1m", 59 * time.Second: "0m"} {
 		if got := span(d); got != want {

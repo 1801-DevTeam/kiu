@@ -15,6 +15,9 @@ import (
 func starting(w, h int) *Model {
 	d := (&fake{snap: snap(1)}).deps()
 	d.Facts = []machine.Fact{{Label: "System", Value: "TestOS \x1b[31m1"}, {Label: "CPU", Value: strings.Repeat("long ", 40)}}
+	for len(d.Facts) < 8 { // as many as a computer has
+		d.Facts = append(d.Facts, machine.Fact{Label: "More", Value: "x"})
+	}
 	d.Version, d.Watching = "v1", "acme"
 	m := New(context.Background(), d, "all")
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
@@ -25,7 +28,7 @@ func starting(w, h int) *Model {
 func shown(m *Model) bool { return strings.Contains(m.View(), "any key") }
 
 func TestStartScreenFits(t *testing.T) {
-	for _, size := range [][2]int{{40, 10}, {44, 20}, {72, 54}, {200, 12}} {
+	for _, size := range [][2]int{{40, 10}, {80, 10}, {80, 11}, {80, 12}, {44, 19}, {44, 20}, {72, 54}, {200, 12}} {
 		lines := strings.Split(starting(size[0], size[1]).View(), "\n")
 		if len(lines) != size[1] {
 			t.Errorf("%v: %d lines", size, len(lines))

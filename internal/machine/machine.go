@@ -37,7 +37,7 @@ func Facts() []Fact {
 	}
 	add("System", in.os+" "+runtime.GOARCH)
 	add("Model", in.model)
-	cores := fmt.Sprintf("%d cores", runtime.NumCPU())
+	cores := fmt.Sprintf("%d logical cores", runtime.NumCPU())
 	if in.cpu != "" {
 		cores = in.cpu + ", " + cores
 	}
@@ -45,13 +45,7 @@ func Facts() []Fact {
 	if in.memory > 0 {
 		add("Memory", size(in.memory, 1<<30))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		var st syscall.Statfs_t
-		if syscall.Statfs(home, &st) == nil && st.Blocks > 0 {
-			block := uint64(st.Bsize)
-			add("Disk", size(uint64(st.Bavail)*block, 1e9)+" free of "+size(uint64(st.Blocks)*block, 1e9))
-		}
-	}
+	add("Disk", within(200*time.Millisecond, disk))
 	if in.uptime > 0 {
 		add("Uptime", span(in.uptime))
 	}
@@ -60,6 +54,29 @@ func Facts() []Fact {
 	}
 	add("Terminal", strings.TrimSuffix(os.Getenv("TERM_PROGRAM"), ".app"))
 	return out
+}
+
+// disk is the space where the home folder is.
+func disk() string {
+	home, err := os.UserHomeDir()
+	var st syscall.Statfs_t
+	if err != nil || syscall.Statfs(home, &st) != nil || st.Blocks == 0 {
+		return ""
+	}
+	block := uint64(st.Bsize)
+	return size(uint64(st.Bavail)*block, 1e9) + " free of " + size(uint64(st.Blocks)*block, 1e9)
+}
+
+// within gives up on f after d: a home on an unreachable network disk never answers.
+func within(d time.Duration, f func() string) string {
+	got := make(chan string, 1)
+	go func() { got <- f() }()
+	select {
+	case s := <-got:
+		return s
+	case <-time.After(d):
+		return ""
+	}
 }
 
 // size is in GB: memory is sold in powers of two, disks in powers of ten.

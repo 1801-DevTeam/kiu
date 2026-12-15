@@ -12,14 +12,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  checks:
-    uses: ./.github/workflows/ci.yml
-
   release:
-    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release and upload its files
+      checks: read # the tests of the commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +28,12 @@ jobs:
         run: |
           printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::$TAG is not vMAJOR.MINOR.PATCH"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+      - name: Its tests must have passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=test" -q '.check_runs[0].conclusion')"
+          [ "$result" = success ] || { echo "::error::the tests of $GITHUB_SHA have not passed: ${result:-none}"; exit 1; }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

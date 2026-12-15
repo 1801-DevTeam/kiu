@@ -13,7 +13,7 @@ go build -o kiu ./cmd/kiu
 go test -race ./...
 ```
 
-CI also runs these, on Linux and macOS:
+CI runs on Linux only: maintainers also test on a Mac before merging. It also runs these:
 
 ```sh
 gofmt -l .                        # must print nothing

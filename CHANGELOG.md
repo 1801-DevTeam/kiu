@@ -13,8 +13,10 @@
 - **Fix:** with the comment rule on, a pull request with more comments than kiu reads has
   an unknown approval, because an older comment may hold a rejection.
 - **Fix:** Actions says when older runs were not checked.
-- **Fix:** cleaning up old sessions no longer deletes one a hook has just rewritten, and
-  hooks no longer wait for a disk sync.
+- **Fix:** cleaning up old sessions checks the file again under a lock before deleting it.
+  One rare case is left: if the clean-up is suspended for more than about 100 ms between
+  the check and the delete, it can still remove a session a hook has just rewritten; the
+  session returns at its next event. Hooks no longer wait for a disk sync.
 - The header counts as "waiting" only agents that wait for your approval.
 
 ## v0.1.0

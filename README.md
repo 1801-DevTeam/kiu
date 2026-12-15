@@ -152,7 +152,7 @@ Claude · flows   — finished, your turn              1h
 Permission requests come first, in the strongest colour. A Claude Code session you named
 with `/rename` or `claude --name` shows that name first, and the agent and folder at the
 end; kiu learns a new name at your next prompt. Other sessions, and Codex ones, show the
-agent and the project folder. Sessions with the same name get a short id suffix.
+agent and the project folder. Sessions whose names look the same get a short id suffix.
 
 By hand, for **Claude Code**: merge this into `~/.claude/settings.json`, do not replace the
 file. If an event is already there, add the entry to its list and keep the others:

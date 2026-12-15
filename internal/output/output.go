@@ -69,6 +69,7 @@ type Row struct {
 	Title   string
 	Reason  string
 	Age     string
+	ID      string // short session id, added to Ref when names look the same
 	Where   string // "Claude · folder", for a session that has a name
 }
 
@@ -221,7 +222,40 @@ func Format(rows []Row, width int) []string {
 }
 
 // FormatCells is Format, keeping the columns apart so they can be coloured.
+// Sessions whose names look the same once cut to the width get their id.
 func FormatCells(rows []Row, width int) [][]Cell {
+	out := formatCells(rows, width)
+	shown := func(i int) string {
+		for _, c := range out[i] {
+			if c.Kind == KRef {
+				return c.Text
+			}
+		}
+		return ""
+	}
+	same := map[string]int{}
+	for i, r := range rows {
+		if r.ID != "" {
+			same[shown(i)]++
+		}
+	}
+	twins := false
+	rows = slices.Clone(rows)
+	for i, r := range rows {
+		if r.ID != "" && same[shown(i)] > 1 && !strings.HasSuffix(r.Ref, idMark(r.ID)) {
+			rows[i].Ref += idMark(r.ID)
+			twins = true
+		}
+	}
+	if !twins {
+		return out
+	}
+	return formatCells(rows, width)
+}
+
+func idMark(id string) string { return " (" + id + ")" }
+
+func formatCells(rows []Row, width int) [][]Cell {
 	var ws, wr, wn, wa, wt, ww, wwMin int
 	for _, r := range rows {
 		if r.Status == "" && r.Ref == "" {
@@ -723,10 +757,11 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 	var out []Row
 	for _, a := range list {
 		name, where := names(a)
-		if same[name] > 1 && a.ID != "" { // same name, or several sessions in one folder
-			name += " (" + Sanitize(a.ID[:min(4, len(a.ID))]) + ")"
+		id := Sanitize(a.ID[:min(4, len(a.ID))])
+		if same[name] > 1 && id != "" { // same name, or several sessions in one folder
+			name += idMark(id)
 		}
-		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now), Where: where}
+		row := Row{Section: SecAgents, Ref: name, Age: age(a.UpdatedAt, now), ID: id, Where: where}
 		switch a.State {
 		case "needs_permission":
 			row.Title, row.Tone = "— waiting for your approval", Alert

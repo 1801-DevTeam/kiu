@@ -381,3 +381,20 @@ func TestAgentTitleInJSONAndHookStates(t *testing.T) {
 		}
 	}
 }
+
+func TestNamesThatLookTheSameOnceCutGetTheirID(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen, Agents: []model.Agent{
+		{Agent: "claude", ID: "aaaa1111", Title: "Migrazione fatture clienti A", Project: "x", State: "turn_finished", UpdatedAt: now},
+		{Agent: "claude", ID: "bbbb2222", Title: "Migrazione fatture clienti B", Project: "x", State: "turn_finished", UpdatedAt: now},
+		{Agent: "claude", ID: "cccc3333", Title: "Other", Project: "x", State: "turn_finished", UpdatedAt: now},
+	}}
+	for width, want := range map[int]bool{0: false, 120: false, 54: true} {
+		var b strings.Builder
+		if err := Text(&b, s, width, "agents"); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(b.String(), "(aaaa)") && strings.Contains(b.String(), "(bbbb)"); got != want || strings.Contains(b.String(), "(cccc)") {
+			t.Errorf("%d:\n%s", width, b.String())
+		}
+	}
+}

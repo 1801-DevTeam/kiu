@@ -187,9 +187,15 @@ func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor,
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		message = "Welcome to kiu. Press o to choose what to watch; the defaults work too."
 	}
+	first := true
 	for {
 		// A new client each time: a cancelled refresh may still be using the old one.
-		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message)
+		var start [][2]string
+		if first && cfg.StartScreen {
+			start = cfg.Summary()
+		}
+		first = false
+		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message, start)
 		if err == nil {
 			var again bool
 			if view, again = m.Reload(); !again {
@@ -205,7 +211,7 @@ func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor,
 	}
 }
 
-func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.Client, view, message string) (*screen.Model, error) {
+func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.Client, view, message string, start [][2]string) (*screen.Model, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fetcher := github.NewFetcher(client, cfg, nil)
@@ -240,6 +246,8 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 		Focus:      desktop.Focus,
 		Notify:     notify,
 		Message:    message,
+		Start:      start,
+		Version:    version,
 		ReadConfig: file.read,
 		SaveConfig: file.save,
 		Send:       func(msg tea.Msg) { p.Send(msg) },

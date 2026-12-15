@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.0
+
+- **Start screen**: the logo and your main settings while the first data arrives, until you
+  press a key. `o` opens the options. `start_screen = false` turns it off. In the options,
+  Refresh is now Screen.
+
 ## v0.6.1
 
 - **Clearer options**: each group says what it is for, and every explanation is rewritten and

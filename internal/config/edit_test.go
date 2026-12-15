@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,25 @@ func TestEveryOptionCanBeSet(t *testing.T) {
 	fields := reflect.TypeFor[Config]().NumField() - 1 + reflect.TypeFor[CommentRule]().NumField()
 	if fields != len(Options) {
 		t.Errorf("%d settings, %d options: add the new one to Options and Value", fields, len(Options))
+	}
+}
+
+func TestSummary(t *testing.T) {
+	for src, want := range map[string]string{
+		"": "you and your orgs|not set|needed|shown|off|on|every 60 seconds",
+		"owners = [\"acme\"]\ndeploy_repos = [\"acme/a: d.yml\"]\nrequire_approval = false":                   "acme|1 by repo|not needed|",
+		"deploy_workflow = \"d.yml\"\ndeploy_repos = [\"acme/a: e.yml\"]\n[approval_comment]\nenabled = true": "you and your orgs|d.yml + 1 by repo|needed, comments count|",
+	} {
+		c, err := Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, l := range c.Summary() {
+			got += l[1] + "|"
+		}
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%q:\n got %s\nwant %s", src, got, want)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ var Intro = map[string]string{
 	"Deploys":     "How to recognise your deploys. kiu shows how the last one went; it never starts one.",
 	"Ready rules": "When a pull request is listed as ready to merge. These rules only change what you see: kiu approves nothing, merges nothing and unlocks nothing on GitHub.",
 	"Agents":      "What to show about your Claude Code and Codex sessions.",
-	"Refresh":     "How often to read GitHub. It allows a limited number of calls per hour.",
+	"Screen":      "How kiu starts, and how often it reads GitHub, which allows a limited number of calls per hour.",
 }
 
 // Options lists every setting, in screen order.
@@ -43,8 +44,9 @@ var Options = []Option{
 	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent stops to ask for your permission."},
 	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "A session with no activity for this long is dimmed and no longer counts as waiting."},
 	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
-	{Tab: "Refresh", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
-	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most REST calls one reading may make (minimum 3); pull requests are read apart. If it is not enough, what is left out says not refreshed."},
+	{Tab: "Screen", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
+	{Tab: "Screen", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most REST calls one reading may make (minimum 3); pull requests are read apart. If it is not enough, what is left out says not refreshed."},
+	{Tab: "Screen", Key: "start_screen", Label: "Start screen", Help: "The logo and your main settings while the first data arrives, until you press a key."},
 }
 
 // Value returns a setting by key, as a string, an int, a bool or a []string.
@@ -62,6 +64,8 @@ func (c Config) Value(key string) any {
 		return c.DeployWorkflow
 	case "deploy_repos":
 		return c.DeployRepos
+	case "start_screen":
+		return c.StartScreen
 	case "ai_limits":
 		return c.AILimits
 	case "refresh_seconds":
@@ -92,6 +96,37 @@ func (c Config) Value(key string) any {
 		return c.ApprovalRule.Reject
 	}
 	return nil
+}
+
+// Summary is the main settings in words, as label and value.
+func (c Config) Summary() [][2]string {
+	or := func(s, empty string) string {
+		if s == "" {
+			return empty
+		}
+		return s
+	}
+	onOff := map[bool]string{true: "on", false: "off"}
+	deploys := c.DeployWorkflow
+	if n := len(c.DeployRepos); n > 0 {
+		deploys = strings.TrimPrefix(fmt.Sprintf("%s + %d by repo", deploys, n), " + ")
+	}
+	approval := "not needed"
+	if c.RequireApproval {
+		approval = "needed"
+		if c.ApprovalRule.Enabled {
+			approval += ", comments count"
+		}
+	}
+	return [][2]string{
+		{"Watching", or(strings.Join(c.Owners, ", "), "you and your orgs")},
+		{"Deploys", or(deploys, "not set")},
+		{"Approval", approval},
+		{"Runners", map[bool]string{true: "shown", false: "hidden"}[c.Runners]},
+		{"Alerts", onOff[c.Notifications]},
+		{"AI limits", onOff[c.AILimits]},
+		{"Refresh", fmt.Sprintf("every %d seconds", c.Refresh/time.Second)},
+	}
 }
 
 // Text is a setting as the user types it; lists are separated by commas.

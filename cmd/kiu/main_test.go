@@ -172,6 +172,13 @@ func TestConfigFileSave(t *testing.T) {
 	if err := f.save("runners = true\n"); err == nil {
 		t.Error("overwrote a change made elsewhere")
 	}
+	link := &configFile{target{path: filepath.Join(t.TempDir(), "link.toml")}}
+	if err := os.Symlink("missing.toml", link.path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := link.read(); err == nil {
+		t.Error("a broken link reads as a missing file")
+	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); len(left) != 1 {
 		t.Errorf("files left behind: %v", left)
 	}

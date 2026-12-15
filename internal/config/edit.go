@@ -111,7 +111,11 @@ func Set(src, key, text string) (string, error) {
 		val = text
 	case []string:
 		var items []string
-		for _, s := range strings.Split(text, ",") {
+		class := false // a comma inside the [ ] of a pattern belongs to it
+		for _, s := range strings.FieldsFunc(text, func(r rune) bool {
+			class = r == '[' || class && r != ']'
+			return r == ',' && !class
+		}) {
 			if s = strings.TrimSpace(s); s != "" {
 				items = append(items, quote(s))
 			}

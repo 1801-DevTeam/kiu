@@ -32,7 +32,7 @@ func TestSetRefusesWhatLoadWouldRefuse(t *testing.T) {
 // Every key the file accepts is on the options screen, and can be written from
 // scratch, next to a table, and read back the same.
 func TestEveryOptionCanBeSet(t *testing.T) {
-	other := map[string]string{"owners": "a, b", "include": "a/*", "exclude": "a/x", "runner_repos": "a/b", "deploy_workflow": "d.yml",
+	other := map[string]string{"owners": "a, b", "include": "a/[b,c]*, a/d", "exclude": "a/x", "runner_repos": "a/b", "deploy_workflow": "d.yml",
 		"approval_comment.authors": "me", "approval_comment.sha_pattern": "at {sha}", "approval_comment.approve": "y", "approval_comment.reject": "n"}
 	for _, src := range []string{"", "[approval_comment]\n", "# c\r\nrepo_limit = 7 # x\r\n[ approval_comment ]\r\nenabled = false\r\n"} {
 		for _, o := range Options {

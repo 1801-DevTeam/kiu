@@ -110,7 +110,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 			fmt.Fprintln(stderr, "kiu: the live screen needs a terminal; use --once or --json")
 			return 2
 		}
-		return live(ctx, cfg, path, client, view, stderr)
+		return live(ctx, cfg, path, exec, view, stderr)
 	}
 
 	code := 0
@@ -171,7 +171,7 @@ func isTerminal(v any) bool {
 
 // live runs the full-screen view until the user quits, and again from the start
 // each time the options are saved.
-func live(ctx context.Context, cfg config.Config, path string, client *gh.Client, view string, stderr io.Writer) int {
+func live(ctx context.Context, cfg config.Config, path string, exec gh.Executor, view string, stderr io.Writer) int {
 	if os.Getenv("NO_COLOR") != "" {
 		lipgloss.SetColorProfile(termenv.Ascii)
 	}
@@ -180,7 +180,8 @@ func live(ctx context.Context, cfg config.Config, path string, client *gh.Client
 		message = "Welcome to kiu. Press o to choose what to watch; the defaults work too."
 	}
 	for {
-		m, err := runScreen(ctx, cfg, path, client, view, message)
+		// A new client each time: a cancelled refresh may still be using the old one.
+		m, err := runScreen(ctx, cfg, path, gh.New(exec, callTimeout), view, message)
 		if err == nil {
 			var again bool
 			if view, again = m.Reload(); !again {
@@ -251,6 +252,9 @@ type configFile struct{ target }
 func (f *configFile) read() (string, error) {
 	data, err := os.ReadFile(f.path)
 	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(f.path); lerr == nil { // saving would replace the link
+			return "", errors.New("config.toml is a broken symbolic link")
+		}
 		f.old = nil
 		return "", nil
 	}

@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in kiu does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public: remove tokens and private repository names from text and screenshots.
+        For a security problem, use [Report a vulnerability](https://github.com/1801-DevTeam/kiu/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: kiu
+    attributes:
+      label: kiu version
+      description: Output of `kiu --version`
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system, version and processor
+      placeholder: macOS 27 on Apple silicon, Ubuntu 26.04 on x86_64
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      description: The terminal app, and tmux if you use it
+    validations:
+      required: true
+  - type: input
+    id: gh
+    attributes:
+      label: GitHub CLI version
+      description: Output of `gh --version`
+  - type: input
+    id: agents
+    attributes:
+      label: Agents
+      description: Claude Code or Codex, with the version, if the problem is about them

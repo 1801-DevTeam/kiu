@@ -179,6 +179,9 @@ func TestConfigFileSave(t *testing.T) {
 	if _, err := link.read(); err == nil {
 		t.Error("a broken link reads as a missing file")
 	}
+	if err := link.save("runners = true\n"); err == nil {
+		t.Error("saving replaced a link made in the meantime")
+	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); len(left) != 1 {
 		t.Errorf("files left behind: %v", left)
 	}

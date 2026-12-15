@@ -223,8 +223,11 @@ func (t *target) write(now time.Time, keepOld bool) (backup string, err error) {
 
 // unchanged reports whether path still holds what plan read.
 func (t *target) unchanged(path string) error {
-	data, err := os.ReadFile(path)
-	if t.old == nil && errors.Is(err, fs.ErrNotExist) || t.old != nil && err == nil && bytes.Equal(data, t.old) {
+	if t.old == nil {
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) { // not even a broken link
+			return nil
+		}
+	} else if data, err := os.ReadFile(path); err == nil && bytes.Equal(data, t.old) {
 		return nil
 	}
 	return errors.New("changed in the meantime; not written, try again")

@@ -236,8 +236,10 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 	signal.Notify(hup, syscall.SIGHUP) // Bubble Tea handles SIGINT and SIGTERM
 	defer signal.Stop(hup)
 	go func() {
-		if _, ok := <-hup; ok {
+		select {
+		case <-hup:
 			p.Quit()
+		case <-ctx.Done():
 		}
 	}()
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, context.Canceled) {

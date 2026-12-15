@@ -170,11 +170,11 @@ deploy_repos = ["my-org/site: publish.yml", "my-org/app: deploy.yml@production",
 ```
 
 ```
-deployed   my-org/site  Fix the contact form             2h
-deploying  my-org/app   Faster search (#12)              1m  production
-released   my-org/tool  Faster start                     3d  v1.2.0
-never      my-org/new   deploy.yml has never run on main
-missing    my-org/old   no depoly.yml here: check deploy_repos in the options
+deployed   site  Fix the contact form                                   2h
+deploying  app   Faster search (#12)                                    1m  production
+released   tool  Faster start                                           3d  v1.2.0
+never      new   deploy.yml has never run on main
+missing    old   no depoly.yml here: check deploy_repos in the options
 ```
 
 Workflows with `release` in their file name read `released`: they publish a program rather

@@ -600,7 +600,18 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 
 	// Release / deploy: the latest run of each repository's deploy workflow, on the
 	// branch it deploys from. With no workflow set the section is left out.
+	// Only the name of the repository, to leave room for what went out, unless two
+	// owners have one with the same name.
+	repoName := func(full string) string { return full[strings.IndexByte(full, '/')+1:] }
+	names := map[string]int{}
 	for _, r := range s.Repos {
+		names[strings.ToLower(repoName(r.FullName))]++
+	}
+	for _, r := range s.Repos {
+		ref := r.FullName
+		if names[strings.ToLower(repoName(ref))] == 1 {
+			ref = repoName(ref)
+		}
 		for _, d := range r.Deploys {
 			shown := r.DeployBranch
 			if shown == "" {
@@ -610,7 +621,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			if d.State == "not_configured" && !r.DeployOwn || shown != "" && d.Branch != shown {
 				continue
 			}
-			row := Row{Section: SecDeploys, Ref: short(r.FullName), Title: Sanitize(d.Title), Key: d.URL}
+			row := Row{Section: SecDeploys, Ref: short(ref), Title: Sanitize(d.Title), Key: d.URL}
 			if d.Ref != r.DefaultBranch { // the usual branch is not repeated
 				row.Where = Sanitize(d.Ref)
 			}

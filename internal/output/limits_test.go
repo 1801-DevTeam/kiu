@@ -20,6 +20,7 @@ func TestLimitsLine(t *testing.T) {
 		0:  "AI  Claude 5h 81% until 14:00 week 30% · Codex week 96% until Mon 12:00 (3h ago)",
 		75: "AI  Claude 5h 81% until 14:00 · Codex week 96% until Mon 12:00 (3h ago)",
 		64: "AI  Claude 5h 81% · Codex week 96% (3h ago)",
+		40: "AI  Codex week 96% (3h ago) +1",
 	} {
 		if got := Plain(Limits(all, at, width)); got != want {
 			t.Errorf("width %d:\n got %q\nwant %q", width, got, want)
@@ -59,7 +60,24 @@ func TestDeployRowsSayWhatHappened(t *testing.T) {
 	}
 	want := []string{"deployed|site|Fix the form|", "released|tool|Faster start|v1.2.0", "deploying|app|Login|prod",
 		"never|new|deploy.yml has never run on main|", "missing|typo|no depoly.yml here: check deploy_repos in the options|"}
-	if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); strings.ReplaceAll(g, "acme/", "") != w {
+	if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); g != w {
 		t.Errorf("rows\n%s\nwant\n%s", g, w)
+	}
+}
+
+// Two repositories with the same name keep their owner.
+func TestDeployRowsTellSameNamesApart(t *testing.T) {
+	var s model.Snapshot
+	for _, n := range []string{"acme/site", "Other/Site", "acme/api"} {
+		s.Repos = append(s.Repos, model.Repo{FullName: n, DefaultBranch: "main", Deploys: []model.Deploy{{Branch: "main", State: approval.DeployGreen, Status: model.Status{LastGood: now}}}})
+	}
+	var got []string
+	for _, r := range Rows(s, now) {
+		if r.Section == SecDeploys {
+			got = append(got, r.Ref)
+		}
+	}
+	if strings.Join(got, " ") != "acme/site Other/Site api" {
+		t.Errorf("%v", got)
 	}
 }

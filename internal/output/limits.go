@@ -1,7 +1,9 @@
 package output
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +21,7 @@ type Span struct {
 // Limits is the line with how much of each AI subscription is used, or nothing.
 // Windows that have started again since they were read are left out. When width is
 // short all but the fullest window of each account go first, then the reset times.
-// The age of old numbers always stays.
+// and last the least used accounts. The age of old numbers always stays.
 func Limits(all []model.AILimits, now time.Time, width int) []Span {
 	var live []model.AILimits
 	for _, l := range all {
@@ -37,18 +39,28 @@ func Limits(all []model.AILimits, now time.Time, width int) []Span {
 	if len(live) == 0 {
 		return nil
 	}
+	fits := func(spans []Span) bool { return width <= 0 || ansi.StringWidth(Plain(spans)) <= width }
 	var out []Span
 	for detail := 2; detail >= 0; detail-- {
-		out = limitSpans(live, now, detail)
-		n := 0
-		for _, s := range out {
-			n += ansi.StringWidth(s.Text)
-		}
-		if width <= 0 || n <= width {
-			break
+		if out = limitSpans(live, now, detail); fits(out) {
+			return out
 		}
 	}
+	for hidden := 1; len(live) > 1 && !fits(out); hidden++ { // the least used accounts go
+		low := 0
+		for i, l := range live {
+			if fullest(l).Used < fullest(live[low]).Used {
+				low = i
+			}
+		}
+		live = slices.Delete(live, low, low+1)
+		out = append(limitSpans(live, now, 0), Span{fmt.Sprintf(" +%d", hidden), Dim})
+	}
 	return out
+}
+
+func fullest(l model.AILimits) model.AIWindow {
+	return slices.MaxFunc(l.Windows, func(a, b model.AIWindow) int { return cmp.Compare(a.Used, b.Used) })
 }
 
 func limitSpans(all []model.AILimits, now time.Time, detail int) []Span {
@@ -58,16 +70,14 @@ func limitSpans(all []model.AILimits, now time.Time, detail int) []Span {
 		if i > 0 {
 			sep = " · "
 		}
-		out = append(out, Span{sep + Sanitize(l.Name), Dim})
+		name := Sanitize(l.Name)
+		if detail == 0 {
+			name = ansi.Truncate(name, 12, "…") // so that one account fits the narrowest screen
+		}
+		out = append(out, Span{sep + name, Dim})
 		ws := l.Windows
 		if detail < 2 {
-			top := ws[0]
-			for _, w := range ws {
-				if w.Used > top.Used {
-					top = w
-				}
-			}
-			ws = []model.AIWindow{top}
+			ws = []model.AIWindow{fullest(l)}
 		}
 		for _, w := range ws {
 			s := Span{fmt.Sprintf(" %s %d%%", WindowName(w.Minutes), int(w.Used)), Dim}

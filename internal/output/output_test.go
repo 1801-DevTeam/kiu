@@ -305,3 +305,13 @@ func TestAgentsInEveryView(t *testing.T) {
 		}
 	}
 }
+
+func TestNarrowAgentRowKeepsState(t *testing.T) {
+	rows := []Row{{Section: SecAgents, Ref: "Claude · " + strings.Repeat("x", 23) + "… (abcd)", Title: "— waiting for your approval: Bash", Age: "4m"}}
+	for _, w := range []int{36, 30, 20} {
+		line := Format(rows, w)[0]
+		if ansi.StringWidth(line) != w || !strings.Contains(line, "— waitin") {
+			t.Errorf("width %d: %q", w, line)
+		}
+	}
+}

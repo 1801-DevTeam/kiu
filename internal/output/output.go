@@ -259,6 +259,14 @@ func FormatCells(rows []Row, width int) [][]Cell {
 				right = nil
 				room = width - cellsWidth(left) - 2*len(left)
 			}
+			// Rows without a status word (agents) say what happens in the title:
+			// cut the reference so the title keeps up to 24 cells.
+			if want := min(ansi.StringWidth(title), 24); ws == 0 && room < want && len(left) > 0 {
+				last := &left[len(left)-1]
+				keep := max(ansi.StringWidth(last.Text)-(want-room), 1)
+				last.Text = pad(ansi.Truncate(strings.TrimRight(last.Text, " "), keep, "…"), keep)
+				room = width - cellsWidth(left) - 2*len(left)
+			}
 			title = pad(ansi.Truncate(title, max(room, 0), "…"), max(room, 0))
 		} else if len(right) > 0 {
 			title = pad(title, wt) // no width limit: align the right columns anyway

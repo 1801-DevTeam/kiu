@@ -335,6 +335,8 @@ func addHooks(data []byte, agent, bin string, events []string) (out []byte, adde
 	return out, added, present, nil
 }
 
+var shellComment = regexp.MustCompile(`(?m)(^|\s)#.*$`)
+
 // kiuCommand returns the kiu command already in an event's groups, whatever the
 // path of its binary, or "". own is the command to add: it counts even when the
 // binary has another name.
@@ -349,7 +351,7 @@ func kiuCommand(raw []byte, agent, own string) string {
 	re := regexp.MustCompile(`(^|[/\s'"])kiu['"]?\s+['"]?hook['"]?\s+['"]?` + agent + `['"]?($|[\s;&|<>)])`)
 	for _, g := range groups {
 		for _, h := range g.Hooks {
-			if cmd := strings.Join(append([]string{h.Command}, h.Args...), " "); cmd == own || re.MatchString(cmd) {
+			if cmd := strings.Join(append([]string{h.Command}, h.Args...), " "); cmd == own || re.MatchString(shellComment.ReplaceAllString(cmd, "")) {
 				return cmd
 			}
 		}

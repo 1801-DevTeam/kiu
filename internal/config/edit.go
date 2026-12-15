@@ -30,9 +30,9 @@ var Options = []Option{
 	{Tab: "GitHub", Key: "exclude", Label: "Hide these repos", Empty: "none", Help: "Leave out the repositories that match, for example my-org/archive-*. Separate them with commas."},
 	{Tab: "GitHub", Key: "runners", Label: "Show runners", Help: "List your own machines that run GitHub Actions. Turn it off if you have none; reading them needs admin access."},
 	{Tab: "GitHub", Key: "runner_repos", Label: "Runner repos", Empty: "none", Help: "Those of your organisations are found by themselves. Add here the repositories (owner/repo) that have their own."},
-	{Tab: "GitHub", Key: "active_days", Label: "Active days", Step: 1, Help: "Skip the Actions of repositories with no open pull request and nothing pushed for this many days (1 to 30). Fewer days, fewer calls."},
+	{Tab: "GitHub", Key: "active_days", Label: "Active days", Step: 1, Help: "Skip the Actions of repositories with nothing pushed for this many days (1 to 30), unless they have open pull requests or are in Deploys, Other repos."},
 	{Tab: "GitHub", Key: "repo_limit", Label: "Repos per owner", Step: 5, Help: "How many repositories to read for each owner, the most recently pushed first (1 to 100)."},
-	{Tab: "Deploys", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "The file in .github/workflows that deploys, such as deploy.yml. A pull request is not ready while the last deploy is running or failed. Not set: no deploys."},
+	{Tab: "Deploys", Key: "deploy_workflow", Label: "Deploy workflow", Empty: "not set", Help: "The file in .github/workflows that deploys, such as deploy.yml. A pull request is not ready while the last deploy is running or failed. Not set: only Other repos."},
 	{Tab: "Deploys", Key: "deploy_repos", Label: "Other repos", Empty: "none", Help: "Repositories that deploy with another file, or from another branch: my-org/site: publish.yml, my-org/app: deploy.yml@production. Use @* for any branch or tag."},
 	{Tab: "Ready rules", Key: "require_approval", Label: "Require approval", Help: "On: ready only once somebody has approved it. Off, if you work alone: no approval needed. Green checks, no conflicts and GitHub's own rules count either way."},
 	{Tab: "Ready rules", Key: "approval_comment.enabled", Label: "Approve by comment", Help: "For reviews outside GitHub's button, such as by an AI. kiu also takes as an approval a comment that holds the commit text and the approval text below."},
@@ -44,7 +44,7 @@ var Options = []Option{
 	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "A session with no activity for this long is dimmed and no longer counts as waiting."},
 	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
 	{Tab: "Refresh", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
-	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most calls one reading may make (minimum 3). If it is not enough, what is left out says not refreshed."},
+	{Tab: "Refresh", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most REST calls one reading may make (minimum 3); pull requests are read apart. If it is not enough, what is left out says not refreshed."},
 }
 
 // Value returns a setting by key, as a string, an int, a bool or a []string.

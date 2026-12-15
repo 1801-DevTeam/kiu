@@ -2,6 +2,7 @@
 package output
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -716,28 +717,8 @@ func skipEscape(rs []rune, i int) int {
 }
 
 // agentRows reads like sentences, "Claude · kiucli  — waiting for your approval:
-// Bash  4m": permission requests first, then finished turns,
-// each group oldest first; sessions still working and stale ones last. A session
-// with a name shows the name first and the agent and folder last.
+// Bash  4m", ordered by name so that each one keeps its place. A session with a name shows the name first and the agent and folder last.
 func agentRows(s model.Snapshot, now time.Time) []Row {
-	rank := map[string]int{"needs_permission": 0, "turn_finished": 1}
-	order := func(a model.Agent) int {
-		r, ok := rank[a.State]
-		if !ok {
-			r = 2
-		}
-		if a.Stale {
-			r = 3 // one last group, oldest first
-		}
-		return r
-	}
-	list := slices.Clone(s.Agents)
-	slices.SortStableFunc(list, func(a, b model.Agent) int {
-		if d := order(a) - order(b); d != 0 {
-			return d
-		}
-		return a.UpdatedAt.Compare(b.UpdatedAt)
-	})
 	names := func(a model.Agent) (name, where string) {
 		project := ansi.Truncate(Sanitize(a.Project), 24, "…") // a long folder name must not push the state off the line
 		if project == "" {
@@ -749,6 +730,12 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 		}
 		return where, ""
 	}
+	list := slices.Clone(s.Agents)
+	slices.SortFunc(list, func(a, b model.Agent) int {
+		na, _ := names(a)
+		nb, _ := names(b)
+		return cmp.Or(strings.Compare(strings.ToLower(na), strings.ToLower(nb)), strings.Compare(a.ID, b.ID))
+	})
 	same := map[string]int{}
 	for _, a := range list {
 		name, _ := names(a)

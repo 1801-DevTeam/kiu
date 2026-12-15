@@ -149,7 +149,8 @@ Billing rewrite  — waiting for your approval: Bash  4m  Claude · billing
 Claude · flows   — finished, your turn              1h
 ```
 
-Permission requests come first, in the strongest colour. A Claude Code session you named
+Agents are listed by name, so each one keeps its place; permission requests have the
+strongest colour. A Claude Code session you named
 with `/rename` or `claude --name` shows that name first, and the agent and folder at the
 end; kiu learns a new name at your next prompt. Other sessions, and Codex ones, show the
 agent and the project folder. Sessions whose names look the same get a short id suffix.

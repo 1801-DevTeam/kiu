@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.2
+
+- **The screen stays still**: boxes have a fixed share of the height, whatever they hold,
+  and a refresh keeps the last complete data on screen until the new one is ready.
+- **Agents are listed by name**, so each one keeps its place. Those waiting for you are
+  still counted in the header and shown in red.
+
 ## v0.2.1
 
 - **Session names**: a Claude Code session named with `/rename` or `claude --name` shows

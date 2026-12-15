@@ -2,6 +2,7 @@ package screen
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -291,16 +292,47 @@ func TestProgressAfterResultIgnored(t *testing.T) {
 	}
 }
 
-func TestFit(t *testing.T) {
-	h := []int{10, 50, 8}
-	fit(h, 30, 1)
-	if h[0]+h[1]+h[2] != 30 {
-		t.Errorf("heights %v", h)
+// boxTops returns the lines where a box starts or ends.
+func boxTops(v string) string {
+	var out []string
+	for i, l := range strings.Split(v, "\n") {
+		if strings.ContainsAny(l, "╭╰") {
+			out = append(out, fmt.Sprint(i))
+		}
 	}
-	h = []int{3, 3, 3}
-	fit(h, 20, 1)
-	if h[1] != 14 {
-		t.Errorf("grow: %v", h)
+	return strings.Join(out, " ")
+}
+
+func TestBoxesKeepTheirSize(t *testing.T) {
+	for _, size := range [][2]int{{140, 40}, {80, 40}, {80, 19}} {
+		f := &fake{snap: snap(1)}
+		m := newModel(t, f, size[0], size[1])
+		first := boxTops(m.View())
+		m.Update(resultMsg{snap: model.Snapshot{GeneratedAt: t0}}) // GitHub could not be read
+		if got := boxTops(m.View()); got != first {
+			t.Errorf("%v: a failed first refresh moved the boxes: %s, want %s", size, got, first)
+		}
+		refresh(m, m.start())
+		want, body := boxTops(m.View()), strings.SplitN(m.View(), "\n", 2)[1]
+		if first != want {
+			t.Errorf("%v: the first refresh moved the boxes: %s, want %s", size, want, first)
+		}
+
+		// Later refreshes show the complete data until the new one is ready.
+		m.start()
+		part := model.Snapshot{GeneratedAt: t0, Partial: true}
+		m.Update(progressMsg{Stage: "owners", Done: 1, Total: 2, Partial: &part})
+		if got := strings.SplitN(m.View(), "\n", 2)[1]; got != body {
+			t.Errorf("%v: the boxes changed during a refresh:\n%s", size, got)
+		}
+		m.Update(resultMsg{snap: snap(60)})
+		if got := boxTops(m.View()); got != want {
+			t.Errorf("%v: more rows moved the boxes: %s, want %s", size, got, want)
+		}
+		m.filter = "nothing matches this"
+		if got := boxTops(m.View()); got != want {
+			t.Errorf("%v: the filter moved the boxes: %s, want %s", size, got, want)
+		}
 	}
 }
 

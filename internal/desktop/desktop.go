@@ -64,42 +64,41 @@ func Notify(title, text string) error {
 	return nil
 }
 
-// focusScript selects the iTerm2 or Terminal tab on a terminal device.
-const focusScript = `on run argv
-set dev to item 1 of argv
-if application "iTerm2" is running then
-	tell application "iTerm2"
-		repeat with w in windows
-			repeat with t in tabs of w
-				repeat with s in sessions of t
-					if tty of s is dev then
-						select w
-						select t
-						select s
-						activate
-						return "ok"
-					end if
-				end repeat
-			end repeat
-		end repeat
-	end tell
-end if
-if application "Terminal" is running then
-	tell application "Terminal"
-		repeat with w in windows
-			repeat with t in tabs of w
-				if tty of t is dev then
-					set selected of t to true
-					set index of w to 1
+// focusScripts select the tab on a terminal device. One script per application,
+// run only when it is open: a script does not even compile without its application.
+var focusScripts = []struct{ app, script string }{
+	{"iTerm2", `on run argv
+tell application "iTerm2"
+	repeat with w in windows
+		repeat with t in tabs of w
+			repeat with s in sessions of t
+				if tty of s is item 1 of argv then
+					select w
+					select t
+					select s
 					activate
 					return "ok"
 				end if
 			end repeat
 		end repeat
-	end tell
-end if
-return "none"
-end run`
+	end repeat
+end tell
+end run`},
+	{"Terminal", `on run argv
+tell application "Terminal"
+	repeat with w in windows
+		repeat with t in tabs of w
+			if tty of t is item 1 of argv then
+				set selected of t to true
+				set index of w to 1
+				activate
+				return "ok"
+			end if
+		end repeat
+	end repeat
+end tell
+end run`},
+}
 
 var validTTY = regexp.MustCompile(`^[A-Za-z0-9/]+$`)
 
@@ -129,12 +128,19 @@ func Focus(pid int) error {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		out, err := run(timeout, "osascript", "-e", focusScript, dev)
-		if err != nil {
-			return errors.New("macOS did not let kiu switch tab; see System Settings, Privacy & Security, Automation")
+		refused := false
+		for _, f := range focusScripts {
+			if _, err := run(timeout, "pgrep", "-x", f.app); err != nil {
+				continue // not open
+			}
+			out, err := run(timeout, "osascript", "-e", f.script, dev)
+			if out == "ok" {
+				return nil
+			}
+			refused = refused || err != nil
 		}
-		if out == "ok" {
-			return nil
+		if refused {
+			return errors.New("macOS did not let kiu switch tab; see System Settings, Privacy & Security, Automation")
 		}
 	}
 	return fmt.Errorf("cannot switch to this terminal; the session runs on %s", tty)

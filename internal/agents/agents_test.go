@@ -527,3 +527,34 @@ func TestPIDComesFromThePrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestAskedAtTellsRequestsApart(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "kiu", "agents"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Now().UTC()
+	asked := func(sec int, ev Event) time.Time {
+		t.Helper()
+		ev.Agent, ev.SessionID = "claude", "x"
+		if err := s.Apply(ev, at.Add(time.Duration(sec)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.List(at, time.Hour)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%+v %v", list, err)
+		}
+		return list[0].AskedAt
+	}
+	first := asked(0, Event{State: NeedsPermission, Tool: "Bash"})
+	if got := asked(6, Event{State: NeedsPermission}); !got.Equal(first) {
+		t.Error("permission_prompt repeats the same request")
+	}
+	if got := asked(7, Event{State: Working, Tool: "Bash", ToolDone: true}); !got.IsZero() {
+		t.Error("nothing is asked while working")
+	}
+	if got := asked(8, Event{State: NeedsPermission, Tool: "Bash"}); got.IsZero() || got.Equal(first) {
+		t.Error("a second request must be a new one")
+	}
+}

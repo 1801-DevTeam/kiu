@@ -386,6 +386,12 @@ func TestNotifyOncePerRequest(t *testing.T) {
 	if got := strings.Join(f.notified, "; "); got != "kiu: Billing b | waiting for your approval: Bash" {
 		t.Errorf("notified %q", got)
 	}
+	again := agent("b", "needs_permission") // granted, and a new request within the same tick
+	again.AskedAt = t0.Add(time.Second)
+	step(agent("a", "needs_permission"), again)
+	if len(f.notified) != 2 {
+		t.Errorf("a new request must be notified: %q", f.notified)
+	}
 }
 
 func TestBoxesKeepTheirSize(t *testing.T) {

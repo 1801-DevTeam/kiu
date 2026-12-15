@@ -255,22 +255,25 @@ func (m *Model) open() tea.Cmd {
 
 // notify tells about the agents that started waiting for a permission since the
 // last tick. The sessions already waiting when kiu starts are on screen.
-// shortcut: a request granted and followed by another within one tick is missed;
-// compare the event time if that ever matters.
 func (m *Model) notify(before []model.Agent) tea.Cmd {
 	if m.d.Notify == nil {
 		return nil
 	}
 	waiting := func(a model.Agent) bool { return a.State == "needs_permission" && !a.Stale && !a.Disconnected }
-	was := map[string]bool{}
+	told := map[string]time.Time{}
 	for _, a := range before {
-		was[a.ID] = waiting(a)
+		if waiting(a) {
+			told[a.ID] = a.AskedAt
+		}
 	}
 	var cmds []tea.Cmd
 	send := m.d.Notify
 	for _, r := range output.Rows(model.Snapshot{Agents: m.agents}, m.d.Now()) {
 		for _, a := range m.agents {
-			if r.Section == output.SecAgents && r.Key == a.ID && waiting(a) && !was[a.ID] {
+			if r.Section != output.SecAgents || r.Key != a.ID || !waiting(a) {
+				continue
+			}
+			if at, ok := told[a.ID]; !ok || !at.Equal(a.AskedAt) {
 				title, text := "kiu: "+r.Ref, strings.TrimPrefix(r.Title, "— ")
 				cmds = append(cmds, func() tea.Msg { return openedMsg{send(title, text)} })
 			}

@@ -253,7 +253,7 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.H
 		}
 		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Title: s.Title, Project: project, State: string(s.State),
 			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale,
-			PID: s.PID, Disconnected: gone})
+			PID: s.PID, AskedAt: s.AskedAt, Disconnected: gone})
 	}
 	return out, model.HooksSeen, ""
 }

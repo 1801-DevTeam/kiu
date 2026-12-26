@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.0
+
+- **Questions and background work**: an agent that asks you a question now reads `waiting for
+  your answer`, in the same strong colour as a permission request, and it counts as waiting
+  and gets a notification. A turn that ended while tasks it started still run reads `working
+  in background` instead of `finished, your turn`. Run `kiu hook install` again to add the new
+  hook (Claude Code's PreToolUse, only for its question tool).
+- **No CI**: a pull request with no checks at all can never be ready. It now says `no CI`
+  instead of `needs approval` or other waiting reasons; conflicts, failed CI and drafts still
+  come first. Dependabot lines say it too, in amber.
+- **Real totals**: Dependabot lines read "N Dependabot PRs", and the Pull requests title
+  gives the real count when lines group several: "21 PRs in 10 rows".
+
 ## v0.7.2
 
 - **Built with Go 1.27**: Go 1.25 no longer gets security fixes. On a Mac, kiu now

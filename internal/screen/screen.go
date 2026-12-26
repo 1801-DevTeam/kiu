@@ -738,7 +738,11 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 			items++
 		}
 	}
-	title := ansi.Truncate(fmt.Sprintf(" %s %d ", b.title, items), max(w-4, 0), "…")
+	count := fmt.Sprint(items)
+	if n := output.PRCount(rows); n != "" {
+		count = n
+	}
+	title := ansi.Truncate(fmt.Sprintf(" %s %s ", b.title, count), max(w-4, 0), "…")
 	titleStyle := lipgloss.NewStyle().Foreground(b.accent).Bold(true)
 	if focused {
 		titleStyle = lipgloss.NewStyle().Background(b.accent).Foreground(colOnTitle).Bold(true)

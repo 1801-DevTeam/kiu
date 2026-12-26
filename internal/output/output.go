@@ -73,6 +73,29 @@ type Row struct {
 	ID      string // short session id, added to Ref when names look the same
 	Key     string // what Enter opens: a GitHub address, or the session id of an agent
 	Where   string // "Claude · folder", for a session that has a name
+	PRs     int    // pull requests the row stands for: 1, or more for a Dependabot line
+}
+
+// Tally counts a section's rows that stand for pull requests and how many pull
+// requests they hold, so a header can say "21 PRs in 10 rows".
+func Tally(rows []Row) (lines, prs int) {
+	for _, r := range rows {
+		if r.PRs > 0 {
+			lines++
+			prs += r.PRs
+		}
+	}
+	return lines, prs
+}
+
+// PRCount says how many pull requests a section holds when some rows group
+// several ("21 PRs in 10 rows"), or "" when every row is one pull request.
+func PRCount(rows []Row) string {
+	lines, prs := Tally(rows)
+	if prs == lines {
+		return ""
+	}
+	return fmt.Sprintf("%d PRs in %d rows", prs, lines)
 }
 
 // Summary holds the counts shown in the header.
@@ -171,6 +194,9 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 		indent := ""
 		if sec != SecNotice {
 			title := sec
+			if n := PRCount(in); n != "" {
+				title += " · " + n
+			}
 			if width > 0 {
 				title = ansi.Truncate(title, width, "…")
 			}
@@ -512,7 +538,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 				continue
 			}
 			row := Row{Section: SecPRs, Ref: fmt.Sprintf("%s#%d", short(p.Repo), p.Number),
-				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now), Key: p.URL}
+				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now), Key: p.URL, PRs: 1}
 			switch {
 			case s.Partial:
 				row.Status, row.Tone = "checking", Dim
@@ -527,8 +553,8 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			out = append(out, row)
 		}
 		if count > 0 {
-			bot := Row{Section: SecPRs, Status: "updates", Tone: Dim, Ref: repo,
-				Title: fmt.Sprintf("%d Dependabot update%s", count, plural(count)),
+			bot := Row{Section: SecPRs, Status: "updates", Tone: Dim, Ref: repo, PRs: count,
+				Title: fmt.Sprintf("%d Dependabot PR%s", count, plural(count)),
 				Key:   "https://github.com/" + r.FullName + "/pulls/app%2Fdependabot"}
 			if ready > 0 && !s.Partial {
 				bot.Reason = fmt.Sprintf("%d ready", ready)

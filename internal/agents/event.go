@@ -15,9 +15,14 @@ type State string
 
 const (
 	NeedsPermission State = "needs_permission"
+	NeedsAnswer     State = "needs_answer" // a question to the user, not a permission
 	Working         State = "working"
+	Background      State = "background" // the turn ended, background tasks still run
 	TurnFinished    State = "turn_finished"
 )
+
+// askTool is the Claude Code tool that asks the user a question.
+const askTool = "AskUserQuestion"
 
 // Text is the line kiu shows for a state; it never contains agent free text.
 func Text(s State, tool string) string {
@@ -27,6 +32,10 @@ func Text(s State, tool string) string {
 			return "needs permission: " + tool
 		}
 		return "needs permission"
+	case NeedsAnswer:
+		return "needs an answer"
+	case Background:
+		return "working in background"
 	case Working:
 		return "working"
 	case TurnFinished:
@@ -66,6 +75,8 @@ type hookInput struct {
 	NotificationType string `json:"notification_type"`
 	ToolName         string `json:"tool_name"`
 	SessionTitle     string `json:"session_title"` // Claude Code: set with /rename or --name
+	// Stop (Claude Code): the tasks still in flight. Only their number is used.
+	BackgroundTasks []json.RawMessage `json:"background_tasks"`
 }
 
 // ParseHook parses a Claude Code or Codex hook event read from stdin. ok is
@@ -81,11 +92,21 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 		switch in.NotificationType {
 		case "permission_prompt":
 			ev.State = NeedsPermission
+		case "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input": // an MCP form, a link, a background session's question
+			ev.State = NeedsAnswer
 		default: // idle_prompt fires after every finished turn left alone ~60s: not a question, Stop already said TurnFinished
 			return Event{}, false
 		}
 	case "PermissionRequest":
 		ev.State, ev.Tool = NeedsPermission, cleanTool(in.ToolName)
+		if ev.Tool == askTool { // a question is not a permission, in case it ever comes this way
+			ev.State, ev.Tool = NeedsAnswer, ""
+		}
+	case "PreToolUse": // installed with the AskUserQuestion matcher; other tools are ignored
+		if in.ToolName != askTool {
+			return Event{}, false
+		}
+		ev.State = NeedsAnswer
 	case "PostToolUse", "PostToolUseFailure": // the approved tool has run
 		ev.State, ev.Tool, ev.ToolDone = Working, cleanTool(in.ToolName), true
 	case "UserPromptSubmit":
@@ -97,6 +118,9 @@ func ParseHook(agent string, data []byte) (Event, bool) {
 		}
 	case "Stop":
 		ev.State = TurnFinished
+		if len(in.BackgroundTasks) > 0 {
+			ev.State = Background
+		}
 	case "SessionEnd":
 		ev.Remove = true
 	default:

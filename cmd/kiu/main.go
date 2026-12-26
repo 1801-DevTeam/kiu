@@ -444,11 +444,11 @@ func recordHook(args []string, stdin io.Reader, now time.Time) error {
 }
 
 func hookSettings(bin string) string {
-	group := func(agent string, matcher bool) string {
+	group := func(agent, matcher string) string {
 		cmd, _ := json.Marshal(shellQuote(bin) + " hook " + agent)
 		m := ""
-		if matcher {
-			m = `"matcher": "*", `
+		if matcher != "" {
+			m = `"matcher": "` + matcher + `", `
 		}
 		return `[{ ` + m + `"hooks": [{ "type": "command", "command": ` + string(cmd) + ` }] }]`
 	}
@@ -456,7 +456,7 @@ func hookSettings(bin string) string {
 	hooks := func(agent string, events []string, more string) string {
 		var lines []string
 		for _, e := range events {
-			lines = append(lines, fmt.Sprintf("    %-21s %s", `"`+e+`":`, group(agent, e == "PermissionRequest")))
+			lines = append(lines, fmt.Sprintf("    %-21s %s", `"`+e+`":`, group(agent, matcher(e))))
 		}
 		return "{\n  \"hooks\": {\n" + strings.Join(lines, ",\n") + "\n  }" + more + "\n}\n"
 	}

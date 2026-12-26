@@ -47,7 +47,7 @@ type Config struct {
 	StartScreen     bool // logo and main settings while the first data arrives
 	AILimits        bool // show how much of the AI subscriptions is used
 	RequireApproval bool // false: ready without an approval, for who works alone
-	Notifications   bool // desktop notification when an agent asks for permission
+	Notifications   bool // desktop notification when an agent asks for permission or an answer
 	ApprovalRule    CommentRule
 }
 

@@ -21,9 +21,21 @@ import (
 )
 
 var (
-	claudeEvents = []string{"Notification", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SessionEnd"}
+	claudeEvents = []string{"Notification", "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SessionEnd"}
 	codexEvents  = []string{"PermissionRequest", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"}
 )
+
+// matcher is the tool matcher of a hook group: every tool for permissions, only
+// the question tool before a tool runs (kiu must not run before every call).
+func matcher(event string) string {
+	switch event {
+	case "PermissionRequest":
+		return "*"
+	case "PreToolUse":
+		return "AskUserQuestion"
+	}
+	return ""
+}
 
 // target is one agent's settings file.
 type target struct {
@@ -353,8 +365,8 @@ func addHooks(data []byte, agent, bin string, events []string) (out []byte, adde
 			return nil, nil, nil, err
 		}
 		group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command}}}
-		if event == "PermissionRequest" {
-			group["matcher"] = "*"
+		if m := matcher(event); m != "" {
+			group["matcher"] = m
 		}
 		hooks := slices.IndexFunc(root, func(m member) bool { return m.key == "hooks" })
 		if hooks < 0 {

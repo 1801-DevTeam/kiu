@@ -187,6 +187,28 @@ func TestDependabotNoCI(t *testing.T) {
 	}
 }
 
+func TestAgentAnswerAndBackground(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, Agents: []model.Agent{
+		{Agent: "claude", ID: "a1", Project: "api", State: "needs_answer", UpdatedAt: now},
+		{Agent: "claude", ID: "b1", Project: "web", State: "background", UpdatedAt: now},
+	}}
+	got := map[string]Row{}
+	for _, r := range Rows(s, now) {
+		if r.Section == SecAgents {
+			got[r.Key] = r
+		}
+	}
+	if r := got["a1"]; r.Title != "— waiting for your answer" || r.Tone != Alert {
+		t.Errorf("question: %+v", r)
+	}
+	if r := got["b1"]; r.Title != "— working in background" || r.Tone != Running {
+		t.Errorf("background: %+v", r)
+	}
+	if sum := Summarise(s); sum.Waiting != 1 {
+		t.Errorf("a question must count as waiting: %+v", sum)
+	}
+}
+
 func TestEmptyStates(t *testing.T) {
 	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
 	var agents bool

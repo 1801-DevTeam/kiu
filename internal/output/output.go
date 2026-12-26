@@ -121,7 +121,7 @@ func Summarise(s model.Snapshot) Summary {
 		}
 	}
 	for _, a := range s.Agents {
-		if !a.Stale && !a.Disconnected && a.State == "needs_permission" {
+		if !a.Stale && !a.Disconnected && Waiting(a.State) {
 			sum.Waiting++
 		}
 	}
@@ -832,6 +832,10 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 			if a.Tool != "" {
 				row.Title += ": " + Sanitize(a.Tool)
 			}
+		case "needs_answer":
+			row.Title, row.Tone = "— waiting for your answer", Alert
+		case "background":
+			row.Title, row.Tone = "— working in background", Running
 		case "turn_finished":
 			row.Title, row.Tone = "— finished, your turn", Good
 		default:
@@ -858,6 +862,9 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 	}
 	return out
 }
+
+// Waiting reports whether an agent state waits on the user: a permission or a question.
+func Waiting(state string) bool { return state == "needs_permission" || state == "needs_answer" }
 
 func agentName(a string) string {
 	switch a {

@@ -312,13 +312,13 @@ func (m *Model) open() tea.Cmd {
 	return nil
 }
 
-// notify tells about the agents that started waiting for a permission since the
+// notify tells about the agents that started waiting for a permission or an answer since the
 // last tick. The sessions already waiting when kiu starts are on screen.
 func (m *Model) notify(before []model.Agent) tea.Cmd {
 	if m.d.Notify == nil {
 		return nil
 	}
-	waiting := func(a model.Agent) bool { return a.State == "needs_permission" && !a.Stale && !a.Disconnected }
+	waiting := func(a model.Agent) bool { return output.Waiting(a.State) && !a.Stale && !a.Disconnected }
 	told := map[string]time.Time{}
 	for _, a := range before {
 		if waiting(a) {

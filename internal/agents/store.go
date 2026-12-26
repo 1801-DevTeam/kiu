@@ -30,7 +30,7 @@ type Session struct {
 	State     State     `json:"state"`
 	Tool      string    `json:"tool,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
-	AskedAt   time.Time `json:"asked_at,omitzero"` // when the current permission request came
+	AskedAt   time.Time `json:"asked_at,omitzero"` // when the current permission request or question came
 	PID       int       `json:"pid,omitempty"`     // the agent process at the last prompt, 0 when unknown
 	Stale     bool      `json:"-"`
 }
@@ -137,9 +137,9 @@ func (s *Store) Apply(ev Event, now time.Time) error {
 	}
 	cur, err := s.read(n) // nothing recorded yet: an empty session
 	var asked time.Time
-	if ev.State == NeedsPermission {
+	if ev.State == NeedsPermission || ev.State == NeedsAnswer {
 		asked = now.UTC()
-		if cur.State == NeedsPermission && ev.Tool == "" { // permission_prompt again: the same request
+		if cur.State == ev.State && ev.Tool == "" { // the same request notified again
 			asked = cur.AskedAt
 		}
 	}
@@ -320,7 +320,7 @@ func (s *Store) read(n string) (Session, error) {
 
 // sortSessions puts fresh sessions first, then by urgency, then newest first.
 func sortSessions(s []Session) {
-	rank := map[State]int{NeedsPermission: 0, TurnFinished: 1, Working: 2}
+	rank := map[State]int{NeedsPermission: 0, NeedsAnswer: 0, TurnFinished: 1, Working: 2, Background: 2}
 	sort.SliceStable(s, func(i, j int) bool {
 		a, b := s[i], s[j]
 		if a.Stale != b.Stale {
@@ -335,7 +335,7 @@ func sortSessions(s []Session) {
 
 func knownState(s State) bool {
 	switch s {
-	case NeedsPermission, Working, TurnFinished:
+	case NeedsPermission, NeedsAnswer, Working, Background, TurnFinished:
 		return true
 	}
 	return false

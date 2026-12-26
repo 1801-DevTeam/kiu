@@ -41,7 +41,7 @@ var Options = []Option{
 	{Tab: "Ready rules", Key: "approval_comment.sha_pattern", Label: "Commit text", Help: "Ties the approval to one version of the code: {sha} stands for the full id of the latest commit. After a new commit the old comment no longer counts."},
 	{Tab: "Ready rules", Key: "approval_comment.approve", Label: "Approval text", Help: "The words in the comment that mean yes."},
 	{Tab: "Ready rules", Key: "approval_comment.reject", Label: "Rejection text", Help: "The words in the comment that mean no. One no wins over the approvals of others."},
-	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent stops to ask for your permission."},
+	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent stops to ask for your permission or an answer."},
 	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "A session with no activity for this long is dimmed and no longer counts as waiting."},
 	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
 	{Tab: "Screen", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},

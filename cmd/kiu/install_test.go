@@ -95,6 +95,10 @@ func TestInstallAddsOnlyWhatIsMissing(t *testing.T) {
 			t.Errorf("%s has %d groups, want %d", e, len(v.Hooks[e]), want)
 		}
 	}
+	// kiu runs before the question tool only, never before every tool call.
+	if g := v.Hooks["PreToolUse"]; len(g) != 1 || g[0]["matcher"] != "AskUserQuestion" {
+		t.Errorf("PreToolUse = %v", g)
+	}
 	if fi, _ := os.Stat(claude); fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode changed to %v", fi.Mode())
 	}

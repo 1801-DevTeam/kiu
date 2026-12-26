@@ -136,8 +136,16 @@ func TestDependabotGroupedLast(t *testing.T) {
 		}
 	}
 	last := prs[len(prs)-1]
-	if last.Title != "12 Dependabot updates" || last.Reason != "3 ready" || last.Ref != "api" {
+	if last.Title != "12 Dependabot PRs" || last.Reason != "3 ready" || last.Ref != "api" || last.PRs != 12 {
 		t.Errorf("last PR row = %+v", last)
+	}
+	// The header tells the real number: one other PR, notes not counted.
+	if got, want := PRCount(prs), "13 PRs in 2 rows"; got != want {
+		t.Errorf("PRCount = %q, want %q", got, want)
+	}
+	var b strings.Builder
+	if err := Text(&b, s, 0, "prs"); err != nil || !strings.Contains(b.String(), "PULL REQUESTS · "+PRCount(prs)) {
+		t.Errorf("text header without the count (%v):\n%s", err, b.String())
 	}
 	for _, x := range rows {
 		if strings.Contains(x.Title, "Bump x") {

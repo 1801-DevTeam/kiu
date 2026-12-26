@@ -455,13 +455,14 @@ var causes = []struct {
 	{"github CHANGES_REQUESTED", "changes requested", "failing", Alert},
 	{"base deploy failed", "deploy failed", "failing", Alert},
 	{"draft", "draft", "draft", Dim},
+	// No checks at all: the ready rule never passes, whatever the approval.
+	{"checks none", "no CI", "blocked", Warn},
 	{"approval none", "needs approval", "blocked", Warn},
 	{"approval stale", "approval outdated", "blocked", Warn},
 	{"github REVIEW_REQUIRED", "GitHub review required", "blocked", Warn},
 	{"checks pending", "CI running", "blocked", Warn},
 	{"base deploy running", "deploy running", "blocked", Warn},
 	{"base deploy cancelled", "deploy cancelled", "blocked", Warn},
-	{"checks none", "no CI", "blocked", Warn},
 	{"base deploy none", "never deployed", "blocked", Warn},
 	{"github BEHIND", "behind base branch", "blocked", Warn},
 	{"github BLOCKED", "blocked by GitHub rules", "blocked", Warn},
@@ -528,12 +529,15 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		if line := statusLine(r.PRStatus, now); line != "" && len(r.PullRequests) > 0 {
 			out = append(out, Row{Section: SecPRs, Status: "stale", Tone: Warn, Ref: repo, Title: line})
 		}
-		count, ready := 0, 0
+		count, ready, noCI := 0, 0, 0
 		for _, p := range r.PullRequests {
 			if isDependabot(p.Author) {
 				count++
 				if p.Ready && !s.Partial {
 					ready++
+				}
+				if slices.Contains(p.NotReadyBecause, "checks none") {
+					noCI++
 				}
 				continue
 			}
@@ -556,9 +560,18 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			bot := Row{Section: SecPRs, Status: "updates", Tone: Dim, Ref: repo, PRs: count,
 				Title: fmt.Sprintf("%d Dependabot PR%s", count, plural(count)),
 				Key:   "https://github.com/" + r.FullName + "/pulls/app%2Fdependabot"}
-			if ready > 0 && !s.Partial {
-				bot.Reason = fmt.Sprintf("%d ready", ready)
+			var why []string
+			if !s.Partial && ready > 0 {
+				why = append(why, fmt.Sprintf("%d ready", ready))
 			}
+			switch {
+			case s.Partial || noCI == 0:
+			case noCI == count:
+				why, bot.Tone = append(why, "no CI"), Warn // not low priority: they can never be ready
+			default:
+				why, bot.Tone = append(why, fmt.Sprintf("%d no CI", noCI)), Warn
+			}
+			bot.Reason = strings.Join(why, " · ")
 			bots = append(bots, bot)
 		}
 		if r.PRNotice != "" {

@@ -157,6 +157,36 @@ func TestDependabotGroupedLast(t *testing.T) {
 	}
 }
 
+func TestDependabotNoCI(t *testing.T) {
+	line := func(why ...[]string) string { // the reason, and amber when some have no CI
+		s := snapshot()
+		s.Repos[0].PullRequests = nil
+		for i, w := range why {
+			s.Repos[0].PullRequests = append(s.Repos[0].PullRequests, model.PullRequest{Repo: "acme/api",
+				Number: 300 + i, Author: "dependabot", Ready: w == nil, NotReadyBecause: w})
+		}
+		for _, x := range Rows(s, now) {
+			if x.Status == "updates" {
+				if (x.Tone == Warn) != strings.Contains(x.Reason, "no CI") {
+					return "wrong tone: " + x.Reason
+				}
+				return x.Reason
+			}
+		}
+		return "no line"
+	}
+	none := []string{"checks none", "approval none"}
+	if got := line(none, none); got != "no CI" {
+		t.Errorf("all without CI -> %q", got)
+	}
+	if got := line(nil, none, []string{"checks pending"}); got != "1 ready · 1 no CI" {
+		t.Errorf("mixed -> %q", got)
+	}
+	if got := line([]string{"checks pending"}); got != "" {
+		t.Errorf("with CI -> %q", got)
+	}
+}
+
 func TestEmptyStates(t *testing.T) {
 	rows := Rows(model.Snapshot{GeneratedAt: now}, now)
 	var agents bool

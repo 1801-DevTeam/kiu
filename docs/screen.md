@@ -2,9 +2,11 @@
 
 What needs you comes first: **Agents** waiting for you and pull requests
 **Ready to merge**. Then the other **Pull requests**, each with one reason it is
-blocked (`conflicts`, `CI failed`, `needs approval`, ...), and Dependabot pull requests
-folded into one line per repository; the box title then gives the real total ("21 PRs
-in 10 rows"). At the bottom, **Actions** (running and queued jobs),
+blocked (`conflicts`, `CI failed`, `no CI`, `needs approval`, ...), and Dependabot pull
+requests folded into one line per repository; the box title then gives the real total ("21
+PRs in 10 rows"). `no CI` means the pull request has no checks at all, so it cannot become
+ready; the Dependabot line says it too ("no CI", or "2 no CI" for some). At the bottom,
+**Actions** (running and queued jobs),
 **Runners** and **Release / deploy** side by side (stacked on terminals narrower than
 100 columns).
 

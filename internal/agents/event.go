@@ -75,8 +75,9 @@ type hookInput struct {
 	NotificationType string `json:"notification_type"`
 	ToolName         string `json:"tool_name"`
 	SessionTitle     string `json:"session_title"` // Claude Code: set with /rename or --name
-	// Stop (Claude Code): the tasks still in flight. Only their number is used.
-	BackgroundTasks []json.RawMessage `json:"background_tasks"`
+	// Stop (Claude Code): the tasks still in flight. Decoded into empty structs, so
+	// only their number is kept, never their description or command.
+	BackgroundTasks []struct{} `json:"background_tasks"`
 }
 
 // ParseHook parses a Claude Code or Codex hook event read from stdin. ok is

@@ -1,8 +1,7 @@
 # Actions, runners and deploys
 
 Nothing is registered in kiu. Workflows and runners are set up on GitHub, as always: kiu reads
-them and shows them in three boxes at the bottom of the screen (key `4` shows only these, and
-your agents). It never starts, stops or changes one.
+them and shows them in three boxes at the bottom of the screen (key `3` shows only these). It never starts, stops or changes one.
 
 | Box | What it shows | What to set |
 |-----|---------------|-------------|

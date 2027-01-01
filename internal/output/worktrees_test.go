@@ -40,11 +40,11 @@ func lines(rows []Row) []string {
 func TestWorktreeRowsBiggestFirstWithWhatWouldBeLost(t *testing.T) {
 	got := lines(Rows(worktreeSnap(false), now))
 	want := []string{
-		"local files | web | .env, app.sqlite, +1 files (ignored by git) | 2.0 GB",
 		"|  |  |", // the group line: acme/api, 3 copies
 		"unpublished | api | stash | 900 MB",
-		"idle | api | no commit for 30d, nothing unpublished | 300 MB",
 		"in use | api | 2 changes | 50 MB",
+		"idle | api | no commit for 30d, nothing unpublished | 300 MB",
+		"local files | web | .env, app.sqlite, +1 files (ignored by git) | 2.0 GB",
 		"unknown | broken | git: detected dubious ownership | 5.0 MB",
 		"clean | tool | nothing unpublished | 1.0 MB",
 	}
@@ -137,5 +137,65 @@ func TestSizeAndShortPath(t *testing.T) {
 	}
 	if got := shortPath("/home/user2/x", "/home/u"); got != "/home/user2/x" {
 		t.Errorf("a sibling of home = %q", got)
+	}
+}
+
+// A small repository with something unpublished comes before a bigger one with nothing to lose;
+// in a group, unpublished first, then in use, then the rest, the biggest first among equals.
+func TestWorktreeOrderUnpublishedFirst(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, Worktrees: []model.Worktree{
+		{Path: "/w/big", Repo: "acme/big", Group: "big", Branch: "main", Bytes: 9e9, Inspected: true, LastCommit: now},
+		{Path: "/w/small", Repo: "acme/small", Group: "small", Branch: "main", Bytes: 1e6, Inspected: true, LastCommit: now, Changes: 1},
+		{Path: "/w/two", Repo: "acme/two", Group: "two", Branch: "a", Bytes: 5e6, Inspected: true, LastCommit: now},
+		{Path: "/w/two-b", Repo: "acme/two", Group: "two", Branch: "b", Bytes: 2e6, Inspected: true, LastCommit: now},
+	}}
+	var got []string
+	for _, r := range Rows(s, now) {
+		if r.Section == SecWorktrees {
+			got = append(got, r.Ref+" "+r.Status)
+		}
+	}
+	want := []string{"small unpublished", "big clean", " ", "two clean", "two clean"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Unpublished work comes before local files even when smaller, in a group and among groups; a copy
+// an agent uses, with changes, puts its repository among those with unpublished work.
+func TestWorktreeOrderUnpublishedBeforeLocalFiles(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now,
+		Agents: []model.Agent{{Agent: "claude", ID: "a", CWD: "/w/busy", State: "working", UpdatedAt: now}},
+		Worktrees: []model.Worktree{
+			{Path: "/w/files", Repo: "acme/files", Group: "files", Bytes: 9e9, Inspected: true, LastCommit: now, Ignored: []string{".env"}},
+			{Path: "/w/small", Repo: "acme/small", Group: "small", Bytes: 1e6, Inspected: true, LastCommit: now, LocalCommits: 1},
+			{Path: "/w/clean", Repo: "acme/clean", Group: "clean", Bytes: 20e9, Inspected: true, LastCommit: now},
+			{Path: "/w/busy", Repo: "acme/busy", Group: "busy", Bytes: 2e6, Inspected: true, LastCommit: now, Changes: 3},
+		}}
+	var got []string
+	for _, r := range Rows(s, now) {
+		if r.Section == SecWorktrees {
+			got = append(got, r.Ref+" "+r.Status)
+		}
+	}
+	// unpublished work first, even in a copy in use; then local files; then the rest.
+	if !slices.Equal(got, []string{"busy in use", "small unpublished", "files local files", "clean clean"}) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestWorktreeGroupOrderInsideGroup(t *testing.T) {
+	s := model.Snapshot{GeneratedAt: now, Worktrees: []model.Worktree{
+		{Path: "/w/a", Repo: "acme/x", Group: "x", Bytes: 9e9, Inspected: true, LastCommit: now, Ignored: []string{".env"}},
+		{Path: "/w/b", Repo: "acme/x", Group: "x", Bytes: 1e6, Inspected: true, LastCommit: now, Stash: true},
+	}}
+	var got []string
+	for _, r := range Rows(s, now) {
+		if r.Status != "" {
+			got = append(got, r.Status)
+		}
+	}
+	if !slices.Equal(got, []string{"unpublished", "local files"}) {
+		t.Errorf("got %q", got)
 	}
 }

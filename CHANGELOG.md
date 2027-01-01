@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Order**: the five views are now `1` all, `2` agents, `3` ci, `4` prs, `5` worktrees, so the
+  keys `2`, `3` and `4` change (`kiu prs`, `kiu agents` and the other commands are as before). In
+  every box what is broken or waits for you comes first, then what works, and what is fine last;
+  among equals the oldest first for what waits, the most recent for the rest. Agents: waiting for
+  you (the longest first), disconnected or silent (the latest first), at work (by name, so rows do
+  not jump), finished. Ready to merge: by last update, the oldest first. Pull requests: failing,
+  conflicts, blocked, draft, Dependabot. Actions: running, then queued. Runners: offline, busy,
+  idle. Release / deploy: failed first, deployed last. Worktrees: unpublished first, then local
+  files and unknown, then in use, then the rest, the biggest among equals; repositories the same
+  way, unpublished work (even in a copy in use) first. The same order applies to `--once`;
+  `--json` is unchanged.
+- The cursor follows its row when rows move, as soon as you have pressed a key in the box.
+- The Agents box is now only in the `all` and `agents` views; the header still counts the
+  agents that wait. Ready to merge takes the whole width in `prs`.
+
 ## v0.10.0
 
 - **Leftovers**: test runs often leave things running and the computer slows down. kiu now

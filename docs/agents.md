@@ -24,7 +24,7 @@ type `/hooks` in Codex.
 
 ## The Agents box
 
-The Agents box is always on screen, first, in every view. Each line reads as a sentence,
+The Agents box is on the `all` screen and in its own view (key `2`); the header counts the agents that wait in every view. Each line reads as a sentence,
 with how long the agent has been waiting:
 
 ```
@@ -34,8 +34,10 @@ Data import      — working in background            9m  Claude · etl
 Claude · flows   — finished, your turn              1h
 ```
 
-Agents are listed by name, so each one keeps its place. Permission requests and questions
-have the strongest colour:
+What needs you comes first: agents waiting for an approval or an answer (the one that has waited
+longest on top), then agents that are disconnected or silent (the latest on top), then those at
+work, then the finished ones (the latest on top). Agents at work are listed by name, so each one keeps its place
+while events come in. Permission requests and questions have the strongest colour:
 
 - `waiting for your approval`: the agent asks to run a tool.
 - `waiting for your answer`: the agent asks you a question (Claude Code's question tool, an

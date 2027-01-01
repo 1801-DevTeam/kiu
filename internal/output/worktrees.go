@@ -13,11 +13,43 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// worktreeRank: 0 has changes, commits or a stash that exist nowhere else, 1 has only ignored
+// local files or could not be read, 2 an agent works in it, 3 nothing to lose.
+func worktreeRank(r Row) int {
+	switch r.Status {
+	case "unpublished":
+		return 0
+	case "local files", "unknown":
+		return 1
+	case "in use":
+		return 2
+	}
+	return 3
+}
+
+// groupRank is 0 for a repository with unpublished work in a copy (even one an agent uses), 1 with
+// local files or a copy that could not be read, 2 for the rest.
+func groupRank(rows []Row, lose bool) int {
+	best := 2
+	if lose {
+		return 0
+	}
+	for _, r := range rows {
+		if k := worktreeRank(r); k <= 1 {
+			best = min(best, k)
+		}
+	}
+	return best
+}
+
 // idleAfter is how long without a commit a copy is called idle.
 const idleAfter = 7 * 24 * time.Hour
 
-// worktreeRows lists the worktrees and repeated clones, the biggest first, copies
-// of one repository together under a line with their total. While they are
+// worktreeRows lists the worktrees and repeated clones, copies of one repository
+// together under a line with their total. In a group, unpublished work first, then local files
+// and unknown, then what an agent uses, then the rest, the biggest first among equals; the groups
+// with unpublished work come first, then local files or unknown, then the rest, the biggest first
+// among equals. While they are
 // still measured the order is by repository and folder, so rows do not move.
 // kiu only reports: it never says a copy can go, it says what would be lost.
 func worktreeRows(s model.Snapshot, now time.Time) []Row {
@@ -28,46 +60,54 @@ func worktreeRows(s model.Snapshot, now time.Time) []Row {
 		return nil
 	}
 	type group struct {
-		items   []model.Worktree
+		rows    []Row // the copies, in the order they are shown
 		bytes   int64
 		partial bool // a size in it is at least
-	}
-	var groups []*group
-	at := map[string]*group{}
-	for _, w := range s.Worktrees {
-		g := at[w.Group]
-		if g == nil {
-			g = &group{}
-			at[w.Group] = g
-			groups = append(groups, g)
-		}
-		g.items = append(g.items, w)
-		g.bytes += max(w.Bytes, 0)
-		g.partial = g.partial || w.SizePartial
-	}
-	if !s.WorktreesPartial {
-		for _, g := range groups {
-			slices.SortStableFunc(g.items, func(a, b model.Worktree) int { return cmp.Compare(b.Bytes, a.Bytes) })
-		}
-		slices.SortStableFunc(groups, func(a, b *group) int { return cmp.Compare(b.bytes, a.bytes) })
+		repo    string
+		unsized bool // a copy with no size yet
+		lose    bool // a copy, in use or not, has work that exists nowhere else
 	}
 	used := inUse(s.Worktrees, s.Agents)
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real // paths are real ones, as git writes them
 	}
+	var groups []*group
+	at := map[string]*group{}
+	for _, w := range s.Worktrees {
+		g := at[w.Group]
+		if g == nil {
+			g = &group{repo: Sanitize(w.Repo)}
+			at[w.Group] = g
+			groups = append(groups, g)
+		}
+		g.rows = append(g.rows, worktreeRow(w, used[w.Path], home, now))
+		g.bytes += max(w.Bytes, 0)
+		g.partial = g.partial || w.SizePartial
+		g.unsized = g.unsized || w.Bytes < 0
+		g.lose = g.lose || w.Changes > 0 || w.LocalCommits > 0 || w.Stash
+	}
+	if !s.WorktreesPartial {
+		for _, g := range groups {
+			slices.SortStableFunc(g.rows, func(a, b Row) int {
+				return cmp.Or(cmp.Compare(worktreeRank(a), worktreeRank(b)), cmp.Compare(b.Bytes, a.Bytes))
+			})
+		}
+		// Groups with something unpublished first, then the biggest.
+		slices.SortStableFunc(groups, func(a, b *group) int {
+			return cmp.Or(cmp.Compare(groupRank(a.rows, a.lose), groupRank(b.rows, b.lose)), cmp.Compare(b.bytes, a.bytes))
+		})
+	}
 	var out []Row
 	for _, g := range groups {
-		if len(g.items) > 1 {
-			text := fmt.Sprintf("%s: %d copies", Sanitize(g.items[0].Repo), len(g.items))
-			if !slices.ContainsFunc(g.items, func(w model.Worktree) bool { return w.Bytes < 0 }) {
+		if len(g.rows) > 1 {
+			text := fmt.Sprintf("%s: %d copies", g.repo, len(g.rows))
+			if !g.unsized {
 				text += ", " + map[bool]string{true: "≥"}[g.partial] + Size(g.bytes)
 			}
 			out = append(out, Row{Section: SecWorktrees, Tone: Dim, Title: text})
 		}
-		for _, w := range g.items {
-			out = append(out, worktreeRow(w, used[w.Path], home, now))
-		}
+		out = append(out, g.rows...)
 	}
 	if len(out) == 0 && !s.WorktreesPartial {
 		out = append(out, Row{Section: SecWorktrees, Tone: Dim, Title: "no worktrees or repeated clones found"})

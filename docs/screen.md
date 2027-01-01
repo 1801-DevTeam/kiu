@@ -12,6 +12,23 @@ ready; the Dependabot line says it too ("no CI", or "2 no CI" for some). At the 
 
 [Actions, runners and deploys](actions.md) explains how to set up and read these three boxes.
 
+## Order
+
+Every box follows one rule: what is broken or waits for you first, then what works, what is
+fine last. Among equals, the oldest comes first for what waits and the most recent for the rest, except
+where a box below says otherwise.
+
+- **Agents**: waiting for you (the longest first), disconnected or silent (the latest first), at
+  work (by name, so rows do not jump at every event), finished (the latest first).
+- **Ready to merge**: by last update, the oldest first.
+- **Pull requests**: failing, conflicts, blocked, draft, Dependabot updates.
+- **Actions**: running (the latest first), then queued (the oldest first). **Runners**: offline, busy, idle. **Release / deploy**:
+  failed, cancelled, missing, unknown, deploying, never run, deployed.
+- **Worktrees**: see below.
+
+The same order is used by `--once`. The Agents box is in the `all` and `agents` views only; the
+header counts the agents that wait in every view.
+
 ## Start screen
 
 At the start kiu shows its logo and your main settings while the first data arrives, and
@@ -23,7 +40,7 @@ stays there until you press a key: `o` opens the options, `q` quits, any other k
 Under the totals, one line shows how much of your Claude and Codex subscriptions is used
 (see [AI limits](agents.md#ai-limits)).
 
-Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`, `worktrees`.
+Views keep only part of the screen: `all` (default), `agents`, `ci`, `prs`, `worktrees`.
 Pass one as an argument (`kiu prs`, also with `--once`, which prints plain text and its
 progress on stderr when that is a terminal) or press `1`–`5` in the live screen.
 
@@ -38,8 +55,10 @@ take disk space: every git worktree, and every clone of a repository cloned more
 (same remote). It is for finding what agents leave behind; kiu only reports, it never
 deletes anything and offers no key to do it.
 
-The biggest come first, and copies of one repository stay together under a line with their
-total; the box title gives how many there are and the total space. Each row starts with a
+Copies of one repository stay together under a line with their total. In a group, `unpublished`
+copies come first, then `local files` and `unknown`, then `in use`, then `idle` and `clean`, the
+biggest first among equals. Repositories go the same way: unpublished work first (also in a
+copy that is in use), then local files or unknown, then the rest, the biggest first among equals; the box title gives how many there are and the total space. Each row starts with a
 word:
 
 - `in use`: an agent session kiu knows about works in that folder.
@@ -73,7 +92,7 @@ unless one appears or disappears (Runners, Release / deploy) or an error is show
 
 | Key | Action |
 |-----|--------|
-| `1` `2` `3` `4` `5` | view: all, pull requests, agents, CI, worktrees |
+| `1` `2` `3` `4` `5` | view: all, agents, CI, pull requests, worktrees |
 | `q`, `ctrl+c` | quit |
 | `r` | refresh now |
 | `tab`, `shift+tab` | next / previous box |

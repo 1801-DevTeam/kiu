@@ -45,7 +45,8 @@ kiu --json   # the same data, as JSON
 
 What needs you comes first: agents waiting for you and pull requests ready to merge. Then the
 other pull requests, each with the reason it is blocked, and at the bottom the running jobs,
-your runners and the last deploys. `enter` opens the selected line, `o` the options, `?` the
+your runners and the last deploys. In every box, what is broken or waits for you is on top
+and what is fine at the bottom. Keys `1`-`5` switch between all, agents, ci, prs and worktrees. `enter` opens the selected line, `o` the options, `?` the
 help.
 
 **Working alone?** GitHub does not let you approve your own pull requests, so with the

@@ -60,13 +60,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	fs := flag.NewFlagSet("kiu", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci|worktrees] [--once | --json] [--config file]\n"+
+		fmt.Fprintf(stderr, "usage: kiu [all|agents|ci|prs|worktrees] [--once | --json] [--config file]\n"+
 			"       kiu hook claude|codex\n"+
 			"       kiu leftovers [--json]       (what tests left running: browsers, tmux servers, orphans; reports only)\n"+
 			"       kiu statusline               (the status line of Claude Code; records its limits)\n"+
 			"       kiu hook install [--print]   (connects Claude Code and Codex; asks first)\n\n"+
-			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
-			"ci (Actions, runners, release/deploy), worktrees (git worktrees and repeated\n"+
+			"Views: all (default), agents (agent sessions), ci (Actions, runners,\n"+
+			"release/deploy), prs (pull requests), worktrees (git worktrees and repeated\n"+
 			"clones on this computer, with their disk space). In the live screen keys 1-5\n"+
 			"switch view.\n\n")
 		fs.PrintDefaults()

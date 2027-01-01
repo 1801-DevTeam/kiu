@@ -53,14 +53,14 @@ const (
 // Views name the sections each view shows. "all" is the default.
 var Views = map[string][]string{
 	"all":       {SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys},
-	"prs":       {SecNotice, SecAgents, SecReady, SecPRs}, // agents waiting stay in sight in every view
-	"agents":    {SecNotice, SecAgents},
-	"ci":        {SecNotice, SecAgents, SecActions, SecRunners, SecDeploys},
-	"worktrees": {SecNotice, SecAgents, SecWorktrees},
+	"agents":    {SecNotice, SecAgents}, // the agents are only here and in "all": the header counts who waits
+	"ci":        {SecNotice, SecActions, SecRunners, SecDeploys},
+	"prs":       {SecNotice, SecReady, SecPRs},
+	"worktrees": {SecNotice, SecWorktrees},
 }
 
 // ViewNames lists the views in key order (1, 2, 3, 4, 5).
-var ViewNames = []string{"all", "prs", "agents", "ci", "worktrees"}
+var ViewNames = []string{"all", "agents", "ci", "prs", "worktrees"}
 
 // Row is one row of a section, already sanitised. Status, Ref, Reason and Age
 // are aligned columns; Title takes the remaining width and is cut with "…".
@@ -73,12 +73,13 @@ type Row struct {
 	Title   string
 	Reason  string
 	Age     string
-	ID      string // short session id, added to Ref when names look the same
-	Key     string // what Enter opens: a GitHub address, or the session id of an agent
-	Where   string // "Claude · folder", for a session that has a name
-	PRs     int    // pull requests the row stands for: 1, or more for a Dependabot line
-	Size    string // disk space, right-aligned before the age
-	Bytes   int64  // the same as a number, for the total
+	ID      string    // short session id, added to Ref when names look the same
+	Key     string    // what Enter opens: a GitHub address, or the session id of an agent
+	Where   string    // "Claude · folder", for a session that has a name
+	PRs     int       // pull requests the row stands for: 1, or more for a Dependabot line
+	Size    string    // disk space, right-aligned before the age
+	Bytes   int64     // the same as a number, for the total
+	At      time.Time // when it happened, to order rows of the same kind; not shown
 }
 
 // Tally counts a section's rows that stand for pull requests and how many pull
@@ -560,7 +561,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 				continue
 			}
 			row := Row{Section: SecPRs, Ref: fmt.Sprintf("%s#%d", short(p.Repo), p.Number),
-				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now), Key: p.URL, PRs: 1}
+				Title: Sanitize(p.Title), Age: age(p.UpdatedAt, now), Key: p.URL, PRs: 1, At: p.UpdatedAt}
 			switch {
 			case s.Partial:
 				row.Status, row.Tone = "checking", Dim
@@ -611,7 +612,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 		}
 		for _, run := range r.Runs {
 			row := Row{Section: SecActions, Status: "running", Tone: Running, Ref: repo,
-				Title: Sanitize(run.Workflow) + " · " + Sanitize(run.Branch), Age: age(run.StartedAt, now), Key: run.URL}
+				Title: Sanitize(run.Workflow) + " · " + Sanitize(run.Branch), Age: age(run.StartedAt, now), Key: run.URL, At: run.StartedAt}
 			if run.Status != "in_progress" {
 				row.Status, row.Tone = Sanitize(strings.ReplaceAll(run.Status, "_", " ")), Dim
 			}
@@ -678,7 +679,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			if d.State == "not_configured" && !r.DeployOwn || shown != "" && d.Branch != shown {
 				continue
 			}
-			row := Row{Section: SecDeploys, Ref: short(ref), Title: Sanitize(d.Title), Key: d.URL}
+			row := Row{Section: SecDeploys, Ref: short(ref), Title: Sanitize(d.Title), Key: d.URL, At: d.UpdatedAt}
 			if d.Ref != r.DefaultBranch { // the usual branch is not repeated
 				row.Where = Sanitize(d.Ref)
 			}
@@ -716,6 +717,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			out = append(out, row)
 		}
 	}
+	orderRows(out)
 	return append(out, worktreeRows(s, now)...)
 }
 
@@ -812,7 +814,7 @@ func skipEscape(rs []rune, i int) int {
 }
 
 // agentRows reads like sentences, "Claude · kiucli  — waiting for your approval:
-// Bash  4m", ordered by name so that each one keeps its place. A session with a name shows the name first and the agent and folder last.
+// Bash  4m", ordered by what needs you (see agentRank) and then by name, so that each one keeps its place. A session with a name shows the name first and the agent and folder last.
 func agentRows(s model.Snapshot, now time.Time) []Row {
 	names := func(a model.Agent) (name, where string) {
 		project := ansi.Truncate(Sanitize(a.Project), 24, "…") // a long folder name must not push the state off the line
@@ -827,7 +829,20 @@ func agentRows(s model.Snapshot, now time.Time) []Row {
 	}
 	list := slices.Clone(s.Agents)
 	slices.SortFunc(list, func(a, b model.Agent) int {
-		na, _ := names(a)
+		if c := cmp.Compare(agentRank(a), agentRank(b)); c != 0 {
+			return c
+		}
+		switch agentRank(a) {
+		case 0: // the one that has waited longest
+			if c := asked(a).Compare(asked(b)); c != 0 {
+				return c
+			}
+		case 1, 3: // the latest to go silent, the latest to finish
+			if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+				return c
+			}
+		}
+		na, _ := names(a) // the rest by name, so that rows do not move at every event
 		nb, _ := names(b)
 		return cmp.Or(strings.Compare(strings.ToLower(na), strings.ToLower(nb)), strings.Compare(a.ID, b.ID))
 	})

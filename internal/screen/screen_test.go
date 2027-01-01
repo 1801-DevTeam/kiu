@@ -442,10 +442,10 @@ func TestViewKeys(t *testing.T) {
 	m := newModel(t, f, 140, 40)
 	refresh(m, m.start())
 	for key_, want := range map[string][]string{
-		"2": {"Agents", "Ready to merge", "Pull requests"},
-		"3": {"Agents"},
-		"4": {"Agents", "Actions", "Runners", "Release / deploy"},
-		"5": {"Agents", "Worktrees"},
+		"2": {"Agents"},
+		"3": {"Actions", "Runners", "Release / deploy"},
+		"4": {"Ready to merge", "Pull requests"},
+		"5": {"Worktrees"},
 		"1": {"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"},
 	} {
 		m.Update(key(key_))
@@ -453,6 +453,13 @@ func TestViewKeys(t *testing.T) {
 		for _, title := range []string{"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy", "Worktrees"} {
 			if strings.Contains(v, "╭─ "+title+" ") != slices.Contains(want, title) {
 				t.Errorf("view %s, box %s:\n%s", key_, title, v)
+			}
+		}
+		if key_ == "4" { // ready to merge takes the whole width
+			for _, l := range strings.Split(v, "\n") {
+				if strings.Contains(l, "╭─ Ready to merge") && strings.Count(l, "╭") != 1 {
+					t.Errorf("ready to merge shares its row:\n%s", v)
+				}
 			}
 		}
 		// tab only visits boxes on screen
@@ -552,10 +559,13 @@ func TestWorktreesView(t *testing.T) {
 	}
 	m.Update(done)
 	v := m.View()
-	for _, want := range []string{"╭─ Worktrees 1 · 5.0 MB ", "unpublished", "3 changes", "╭─ Agents"} {
+	for _, want := range []string{"╭─ Worktrees 1 · 5.0 MB ", "unpublished", "3 changes"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("worktrees view lacks %q:\n%s", want, v)
 		}
+	}
+	if strings.Contains(v, "╭─ Agents") {
+		t.Errorf("the agents box is not in this view:\n%s", v)
 	}
 	if lines := strings.Split(v, "\n"); len(lines) != 30 {
 		t.Errorf("%d lines", len(lines))
@@ -627,5 +637,69 @@ func TestLeftoversShownAndCounted(t *testing.T) {
 	m.Update(leftoversMsg(model.Leftovers{}))
 	if strings.Contains(m.View(), "leftovers") {
 		t.Error("none: nothing shown")
+	}
+}
+
+// When a more urgent agent appears above it, the cursor stays on the agent it was on.
+func TestAgentCursorFollowsTheRow(t *testing.T) {
+	ag := func(id, project, state string) model.Agent {
+		return model.Agent{Agent: "claude", ID: id, Project: project, State: state, UpdatedAt: t0}
+	}
+	f := &fake{snap: snap(0), agents: []model.Agent{ag("a1", "one", "needs_answer"), ag("b2", "two", "working"), ag("c3", "three", "working")}}
+	m := newModel(t, f, 140, 40)
+	refresh(m, m.start())
+	m.View()
+	m.Update(key("down"))
+	m.Update(key("down"))
+	m.View()
+	if m.boxes[0].key != "b2" { // one waits, then three and two at work, by name
+		t.Fatalf("cursor on %q", m.boxes[0].key)
+	}
+	f.agents = append([]model.Agent{ag("d4", "four", "needs_permission")}, f.agents...)
+	m.Update(tickMsg(t0))
+	m.View()
+	if m.boxes[0].key != "b2" || m.boxes[0].cursor != 3 {
+		t.Errorf("cursor %d on %q, want 3 on b2", m.boxes[0].cursor, m.boxes[0].key)
+	}
+}
+
+// Reaching a box with tab highlights its row, so the cursor follows it like after a key.
+func TestTabMakesTheNewBoxFollowItsRow(t *testing.T) {
+	m := newModel(t, &fake{snap: snap(0)}, 140, 40)
+	refresh(m, m.start())
+	m.View()
+	from := m.focus
+	m.Update(key("tab"))
+	if m.focus == from || !m.boxes[m.focus].touched {
+		t.Errorf("focus %d -> %d, touched %v", from, m.focus, m.boxes[m.focus].touched)
+	}
+}
+
+// Untouched, the cursor stays at the top; once the user has pressed a key in the box it follows
+// its row, and Enter opens what was highlighted at that moment.
+func TestCursorAtTopFollowsOnlyAfterAKey(t *testing.T) {
+	ag := func(id, project, state string) model.Agent {
+		return model.Agent{Agent: "claude", ID: id, Project: project, State: state, UpdatedAt: t0}
+	}
+	for _, pressed := range []bool{false, true} {
+		f := &fake{snap: snap(0), agents: []model.Agent{ag("a1", "one", "needs_answer"), ag("b2", "two", "working")}}
+		m := newModel(t, f, 140, 40)
+		refresh(m, m.start())
+		m.View()
+		if pressed {
+			m.Update(key("down"))
+			m.Update(key("k")) // back to the first row
+			m.View()
+		}
+		f.agents = append([]model.Agent{ag("d4", "four", "needs_permission")}, f.agents...)
+		m.Update(tickMsg(t0))
+		m.View()
+		want := "d4" // untouched: the top row, now the new one
+		if pressed {
+			want = "a1"
+		}
+		if m.boxes[0].key != want {
+			t.Errorf("pressed %v: cursor on %q, want %q", pressed, m.boxes[0].key, want)
+		}
 	}
 }

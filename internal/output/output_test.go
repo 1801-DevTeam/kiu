@@ -235,10 +235,10 @@ func TestDraftNotRepeated(t *testing.T) {
 
 func TestViews(t *testing.T) {
 	for view, want := range map[string][]string{
-		"prs":       {"AGENTS", "READY TO MERGE", "PULL REQUESTS"},
+		"prs":       {"READY TO MERGE", "PULL REQUESTS"},
 		"agents":    {"AGENTS"},
-		"ci":        {"AGENTS", "ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
-		"worktrees": {"AGENTS"},
+		"ci":        {"ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
+		"worktrees": {},
 	} {
 		var b bytes.Buffer
 		Text(&b, snapshot(), 0, view)
@@ -327,9 +327,9 @@ func TestSingleOwnerShortNames(t *testing.T) {
 
 func TestAgentRows(t *testing.T) {
 	s := model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen, Agents: []model.Agent{
-		{Agent: "claude", ID: "aaaa1111", Project: "flows", State: "turn_finished", UpdatedAt: now.Add(-time.Minute)},
-		{Agent: "codex", ID: "bbbb", Project: "ri", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Minute)},
-		{Agent: "claude", ID: "cccc2222", Project: "flows", State: "working", UpdatedAt: now},
+		{Agent: "claude", ID: "aaaa1111", Project: "atlas", State: "turn_finished", UpdatedAt: now.Add(-time.Minute)},
+		{Agent: "codex", ID: "bbbb", Project: "qz", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Minute)},
+		{Agent: "claude", ID: "cccc2222", Project: "atlas", State: "working", UpdatedAt: now},
 		{Agent: "claude", ID: "dddd", Project: "kiucli", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
 		{Agent: "claude", ID: "eeee", Project: "old", State: "needs_permission", UpdatedAt: now.Add(-time.Hour), Stale: true},
 		{Agent: "codex", ID: "ffff", Project: "older", State: "working", UpdatedAt: now.Add(-2 * time.Hour), Stale: true},
@@ -342,12 +342,12 @@ func TestAgentRows(t *testing.T) {
 		}
 	}
 	want := []string{
-		"Claude · flows (aaaa) — finished, your turn 1m",
-		"Claude · flows (cccc) — working 0s",
 		"Claude · kiucli — waiting for your approval: Bash 1m",
 		"Claude · old — waiting for your approval (no recent activity) 1h",
 		"Codex · older — working (no recent activity) 2h",
-		"Codex · ri — finished, your turn 2m",
+		"Claude · atlas (cccc) — working 0s",
+		"Claude · atlas (aaaa) — finished, your turn 1m",
+		"Codex · qz — finished, your turn 2m",
 		"Codex · " + strings.Repeat("x", 23) + "… — finished, your turn 1h",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -367,10 +367,10 @@ func TestDisconnectedAgent(t *testing.T) {
 	}
 }
 
-func TestAgentsInEveryView(t *testing.T) {
+func TestAgentsOnlyInAllAndAgents(t *testing.T) {
 	for _, v := range ViewNames {
-		if !slices.Contains(Views[v], SecAgents) {
-			t.Errorf("view %s has no agents", v)
+		if slices.Contains(Views[v], SecAgents) != (v == "all" || v == "agents") {
+			t.Errorf("view %s: agents %v", v, Views[v])
 		}
 	}
 }
@@ -391,9 +391,9 @@ func TestNarrowAgentRowKeepsState(t *testing.T) {
 func titledSnapshot() model.Snapshot {
 	long := "Migrazione fatturazione elettronica clienti 2027"
 	return model.Snapshot{GeneratedAt: now, Hooks: model.HooksSeen, Agents: []model.Agent{
-		{Agent: "claude", ID: "aaaa1111", Title: "Pro Recruinterest", Project: "recruinterest", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
-		{Agent: "claude", ID: "bbbb2222", Title: long, Project: "mvp-commerciale", State: "turn_finished", UpdatedAt: now.Add(-5 * time.Hour)},
-		{Agent: "claude", ID: "cccc3333", Title: long, Project: "mvp-commerciale", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Hour)},
+		{Agent: "claude", ID: "aaaa1111", Title: "Pro Quartzharbour", Project: "quartzharbour", State: "needs_permission", Tool: "Bash", UpdatedAt: now.Add(-time.Minute)},
+		{Agent: "claude", ID: "bbbb2222", Title: long, Project: "release-roadmap", State: "turn_finished", UpdatedAt: now.Add(-5 * time.Hour)},
+		{Agent: "claude", ID: "cccc3333", Title: long, Project: "release-roadmap", State: "turn_finished", UpdatedAt: now.Add(-2 * time.Hour)},
 		{Agent: "codex", ID: "dddd4444", Project: "web-app", State: "turn_finished", UpdatedAt: now.Add(-time.Hour)},
 		{Agent: "claude", ID: "eeee5555", Project: "kiucli", State: "working", UpdatedAt: now},
 	}}
@@ -409,7 +409,7 @@ func TestAgentTitles(t *testing.T) {
 		_, body, _ := strings.Cut(out, "AGENTS\n")
 		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 		col := -1
-		last := lines[len(lines)-1] // "Pro Recruinterest"
+		last := lines[0] // "Pro Quartzharbour": what waits is first
 		for _, l := range lines {
 			if width > 0 && ansi.StringWidth(l) > width {
 				t.Errorf("%d: too wide: %q", width, l)
@@ -425,7 +425,7 @@ func TestAgentTitles(t *testing.T) {
 				t.Errorf("%d: no %s:\n%s", width, want, out)
 			}
 		}
-		if width == 0 && !strings.Contains(out, "Pro Recruinterest ") || width >= 62 && !strings.Contains(last, "Claude") {
+		if width == 0 && !strings.Contains(out, "Pro Quartzharbour ") || width >= 62 && !strings.Contains(last, "Claude") {
 			t.Errorf("%d: name or agent missing:\n%s", width, out)
 		}
 		if width != 40 && !strings.Contains(last, "waiting for your approval: Bash") {
@@ -439,7 +439,7 @@ func TestAgentTitleInJSONAndHookStates(t *testing.T) {
 	if err := JSON(&b, titledSnapshot()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b.String(), `"title": "Pro Recruinterest"`) || strings.Count(b.String(), `"title"`) != 3 {
+	if !strings.Contains(b.String(), `"title": "Pro Quartzharbour"`) || strings.Count(b.String(), `"title"`) != 3 {
 		t.Errorf("JSON:\n%s", b.String())
 	}
 	for h, want := range map[model.Hooks]string{

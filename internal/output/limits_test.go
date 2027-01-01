@@ -58,8 +58,9 @@ func TestDeployRowsSayWhatHappened(t *testing.T) {
 			got = append(got, strings.Join([]string{r.Status, r.Ref, r.Title, r.Where}, "|"))
 		}
 	}
-	want := []string{"deployed|site|Fix the form|", "released|tool|Faster start|v1.2.0", "deploying|app|Login|prod",
-		"never|new|deploy.yml has never run on main|", "missing|typo|no depoly.yml here: check deploy_repos in the options|"}
+	// What is wrong first, then what goes out now, what has never run, and what is fine last.
+	want := []string{"missing|typo|no depoly.yml here: check deploy_repos in the options|", "deploying|app|Login|prod",
+		"never|new|deploy.yml has never run on main|", "deployed|site|Fix the form|", "released|tool|Faster start|v1.2.0"}
 	if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); g != w {
 		t.Errorf("rows\n%s\nwant\n%s", g, w)
 	}

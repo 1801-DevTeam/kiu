@@ -460,9 +460,9 @@ func TestSessionTitle(t *testing.T) {
 		return list[0]
 	}
 	prompt := func(title string) string {
-		return `{"session_id":"s1","cwd":"/w/ri","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"` + title + `}`
+		return `{"session_id":"s1","cwd":"/w/qz","hook_event_name":"UserPromptSubmit","prompt":"` + secret + `"` + title + `}`
 	}
-	if got := send("claude", prompt(`,"session_title":"Pro Recruinterest"`)); got.Title != "Pro Recruinterest" {
+	if got := send("claude", prompt(`,"session_title":"Pro Quartzharbour"`)); got.Title != "Pro Quartzharbour" {
 		t.Errorf("title = %q", got.Title)
 	}
 	for _, in := range []string{
@@ -471,7 +471,7 @@ func TestSessionTitle(t *testing.T) {
 		`{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}`,
 		`{"session_id":"s1","hook_event_name":"Stop"}`,
 	} {
-		if got := send("claude", in); got.Title != "Pro Recruinterest" {
+		if got := send("claude", in); got.Title != "Pro Quartzharbour" {
 			t.Errorf("after %s: title = %q", in, got.Title)
 		}
 	}

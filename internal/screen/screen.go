@@ -81,6 +81,7 @@ type box struct {
 	offset   int
 	cursor   int
 	key      string       // of the row under the cursor, to follow it when rows move
+	touched  bool         // a key was pressed here: the cursor follows its row
 	rows     []output.Row // as last drawn
 }
 
@@ -326,6 +327,7 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	m.message = ""
 	b := &m.boxes[m.focus]
+	b.touched = true
 	if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] >= '1' && int(k.Runes[0]-'1') < len(output.ViewNames) {
 		m.view = output.ViewNames[k.Runes[0]-'1']
 		m.resetOffsets()
@@ -442,11 +444,12 @@ func (m *Model) moveFocus(step int) {
 		}
 	}
 	m.focus = m.visible[(at+step+len(m.visible))%len(m.visible)]
+	m.boxes[m.focus].touched = true // its row is highlighted now: Enter must open that one
 }
 
 func (m *Model) resetOffsets() {
 	for i := range m.boxes {
-		m.boxes[i].offset, m.boxes[i].cursor, m.boxes[i].key = 0, 0, ""
+		m.boxes[i].offset, m.boxes[i].cursor, m.boxes[i].key, m.boxes[i].touched = 0, 0, "", false
 	}
 }
 
@@ -586,7 +589,7 @@ func (m *Model) View() string {
 		// Not every box fits even at its minimum: show the focused one, under
 		// the agents box when there is room for both, since agents stay in sight.
 		layout = [][]int{{m.focus}}
-		if m.focus != 0 && bodyH >= 2*minBox {
+		if m.view == "all" && m.focus != 0 && bodyH >= 2*minBox {
 			layout = [][]int{{0}, {m.focus}}
 		}
 	}
@@ -611,13 +614,13 @@ func (m *Model) layout(w int, filled map[string]bool) [][]int {
 	var layout [][]int
 	switch m.view {
 	case "prs":
-		layout = [][]int{{0, 1}, {2}}
+		layout = [][]int{{1}, {2}}
 	case "agents":
 		layout = [][]int{{0}}
 	case "ci":
-		layout = [][]int{{0}, {3}, {4, 5}}
+		layout = [][]int{{3}, {4, 5}}
 	case "worktrees":
-		layout = [][]int{{0}, {worktreesBox}}
+		layout = [][]int{{worktreesBox}}
 	default:
 		layout = [][]int{{0, 1}, {2}, {3, 4, 5}}
 	}
@@ -785,7 +788,7 @@ func (m *Model) helpLine(w int) string {
 		return line
 	}
 	full := []string{
-		"1 2 3 4 5  view: all, pull requests, agents, CI, worktrees (also: kiu prs, kiu worktrees, ...)",
+		"1 2 3 4 5  view: all, agents, CI, pull requests, worktrees (also: kiu prs, kiu worktrees, ...)",
 		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
 		"enter      open the page on GitHub, the terminal of the agent, or the folder",
 		"↑ ↓ j k    move · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
@@ -806,9 +809,9 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	b := &m.boxes[i]
 	inner := max(h-2, 0)
 	b.rows = rows
-	// The cursor stays on its row; at the top it stays at the top, except on a
-	// copy, so that Enter never opens another folder after the rows are sorted.
-	if (b.cursor > 0 || i == worktreesBox) && b.key != "" {
+	// The cursor stays on its row once the user has pressed a key in this box, and always on a
+	// copy, so that Enter never opens what was not highlighted; untouched, it stays at the top.
+	if (b.touched || i == worktreesBox) && b.key != "" {
 		if at := slices.IndexFunc(rows, func(r output.Row) bool { return r.Key == b.key }); at >= 0 {
 			b.cursor = at
 		}

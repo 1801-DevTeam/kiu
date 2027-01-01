@@ -344,3 +344,24 @@ func TestOrphanCapComesAfterTheSystemOnesAreDropped(t *testing.T) {
 		t.Errorf("%+v", items)
 	}
 }
+
+// A folder or a program name with control characters must not reach the terminal.
+func TestControlCharactersAreDropped(t *testing.T) {
+	if got := clean("/tmp/a\x1b[31mb\x1b]0;x\x07c\nd"); got != "/tmp/abcd" {
+		t.Errorf("%q", got)
+	}
+	w := world()
+	w.IsDir = func(d string) bool { return true }
+	w.Args = func(pids []int) map[int]string {
+		out := map[int]string{}
+		for _, id := range pids {
+			out[id] = chromeApp + " --headless=new --user-data-dir=" + tmp + "/p\x1b[2Jx"
+		}
+		return out
+	}
+	for _, it := range Find(w) {
+		if strings.ContainsRune(it.Line()+it.Dir+it.Program, 0x1b) {
+			t.Errorf("%+v", it)
+		}
+	}
+}

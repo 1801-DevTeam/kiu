@@ -38,7 +38,7 @@ Update with `brew update && brew upgrade kiu`. No Homebrew? See
 kiu          # the live screen
 kiu prs      # only pull requests (also: kiu agents, kiu ci)
 kiu worktrees  # git worktrees and repeated clones on this computer, with their disk space
-kiu leftovers  # what tests left running (hidden browsers, tmux servers, orphan programs); reports only
+kiu leftovers  # what tests left running (hidden browsers, test tmux servers, orphan programs); reports only
 kiu --once   # print it once and exit
 kiu --json   # the same data, as JSON
 ```

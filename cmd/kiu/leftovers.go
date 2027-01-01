@@ -31,7 +31,7 @@ func leftoversCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print the leftovers as JSON")
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "usage: kiu leftovers [--json]\n\nLists what tests left running: hidden browsers, tmux servers nobody is\nattached to, programs whose parent is gone working in a temporary folder. It\nonly reports; it closes nothing.\n")
+		fmt.Fprint(stderr, "usage: kiu leftovers [--json]\n\nLists what tests left running: hidden browsers, tmux servers of tests nobody is\nattached to, programs whose parent is gone working in a temporary folder. It\nonly reports; it closes nothing.\n")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2

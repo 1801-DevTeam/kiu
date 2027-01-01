@@ -262,6 +262,23 @@ func hiddenBrowser(p *proc, temp []string, isDir func(string) bool) (profile str
 var agentNames = []string{"claude", "codex", "gemini", "aider", "cursor", "opencode"}
 
 // startedBy climbs the parents to the agent that started the process, or says it is unknown.
+// clean drops control characters and escape sequences: a folder or a program is free text
+// that must not reach the terminal as commands.
+func clean(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || (r >= 0x7f && r <= 0x9f) }) {
+		return s
+	}
+	s = ansi.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+var ansi = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(\x07|\x1b\\\\)|.)")
+
 func startedBy(procs map[int]*proc, pid int) string {
 	for i, p := 0, procs[pid]; p != nil && i < 64; i++ {
 		p = procs[p.ppid]
@@ -325,8 +342,8 @@ func Find(w World) []Item {
 	counted := map[int]bool{}
 	var out []Item
 	add := func(kind string, root *proc, dir string) {
-		it := Item{Kind: kind, PID: root.pid, Program: root.name, Age: root.age, AgeSec: int64(root.age / time.Second),
-			StartedBy: startedBy(procs, root.pid), Dir: dir}
+		it := Item{Kind: kind, PID: root.pid, Program: clean(root.name), Age: root.age, AgeSec: int64(root.age / time.Second),
+			StartedBy: clean(startedBy(procs, root.pid)), Dir: clean(dir)}
 		for _, id := range tree(procs, root.pid) {
 			if counted[id] {
 				continue

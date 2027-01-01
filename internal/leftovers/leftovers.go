@@ -100,43 +100,32 @@ type World struct {
 	Servers []Server                        // the tmux servers on non-default sockets
 	Cwd     func(pids []int) map[int]string // the working folder of processes
 	IsDir   func(path string) bool          // nil: look at the disk
+	// Args reads the command lines of a few processes (a second, small call to ps), only
+	// to recognise them: they are never shown or kept. nil: none are known.
+	Args func(pids []int) map[int]string
 }
 
-// PSArgs is the one call to ps: pid, parent, user, cpu, memory (KB), running time, the
-// name of the program (ucomm, the short name: comm is cut on a Mac) and the command line (args).
-var PSArgs = []string{"-axo", "pid=,ppid=,uid=,pcpu=,rss=,etime=,ucomm=,args="}
+// PSArgs is the one call to ps that lists everything: pid, parent, user, cpu, memory (KB),
+// running time and, last, the name of the program (ucomm, the short name: comm is cut on a Mac).
+// The command lines, which may hold secrets, are not in it: see ArgsArgs.
+var PSArgs = []string{"-axo", "pid=,ppid=,uid=,pcpu=,rss=,etime=,ucomm="}
+
+// ArgsArgs is the second call to ps, for the few candidates: pid and command line.
+func ArgsArgs(pids []int) []string {
+	list := make([]string, len(pids))
+	for i, p := range pids {
+		list[i] = strconv.Itoa(p)
+	}
+	return []string{"-o", "pid=,args=", "-p", strings.Join(list, ",")}
+}
 
 type proc struct {
 	pid, ppid, uid int
 	cpu, rssKB     float64
 	age            time.Duration
-	name           string // the program: its comm, never a word of the arguments
-	args           string // the arguments, only to recognise the process; never shown or kept in an Item
+	name           string // the program: its own column of ps, never a word of the arguments
+	args           string // read for candidates only, to recognise them; never shown or kept in an Item
 	kids           []int
-}
-
-// splitComm cuts "name args" where ps prints them one after the other. The name may have
-// spaces (a Mac application) and may be cut short, so it is the shortest start of the line
-// that the file name of the command starts with; else the first word.
-func splitComm(r string) (name, args string) {
-	spaces := 0
-	for i := 0; i < len(r) && spaces < 5; i++ { // a name has few spaces; a line may have thousands of words
-		if r[i] != ' ' {
-			continue
-		}
-		spaces++
-		rest := r[i+1:]
-		first, _, _ := strings.Cut(rest, " ")
-		whole, _, _ := strings.Cut(rest, " -")
-		name := r[:i]
-		for _, b := range []string{filepath.Base(first), filepath.Base(whole)} {
-			if b == name || len(name) >= 15 && strings.HasPrefix(b, name) { // equal, or the name was cut short
-				return name, strings.TrimSpace(rest)
-			}
-		}
-	}
-	first, rest, _ := strings.Cut(r, " ")
-	return first, strings.TrimSpace(rest)
 }
 
 func parseEtime(s string) (time.Duration, bool) {
@@ -173,7 +162,7 @@ func parsePS(out string) map[int]*proc {
 	procs := map[int]*proc{}
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Fields(l)
-		if len(f) < 7 {
+		if len(f) < 6 {
 			continue
 		}
 		pid, e1 := strconv.Atoi(f[0])
@@ -185,10 +174,9 @@ func parsePS(out string) map[int]*proc {
 		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || !ok {
 			continue
 		}
-		// the command is the rest of the line, with the spaces it had
+		// the name is the rest of the line, with the spaces it had
 		i := strings.Index(l, f[5]) + len(f[5])
-		comm, args := splitComm(strings.TrimSpace(l[i:]))
-		procs[pid] = &proc{pid: pid, ppid: ppid, uid: uid, cpu: cpu, rssKB: rss, age: age, name: filepath.Base(comm), args: args}
+		procs[pid] = &proc{pid: pid, ppid: ppid, uid: uid, cpu: cpu, rssKB: rss, age: age, name: strings.TrimSpace(l[i:])}
 	}
 	for _, p := range procs {
 		if q := procs[p.ppid]; q != nil && q != p {
@@ -200,7 +188,8 @@ func parsePS(out string) map[int]*proc {
 
 var (
 	userDataDir = regexp.MustCompile(`--user-data-dir=(.*?)(?: --| -[A-Za-z]| [a-z][a-z0-9+.-]*://|$)`)
-	browserName = regexp.MustCompile(`(?i)(chrom|headless_shell|msedge)`)
+	browserName = regexp.MustCompile(`(?i)(chrom|headless_shell|firefox|safari|msedge|microsoft edge|brave)`)
+	testWord    = regexp.MustCompile(`(?i)(^|[-_.])(kiu)?tests?($|[-_.0-9])`)
 )
 
 func under(dir string, roots []string) bool { return within(dir, roots, true) }
@@ -238,12 +227,23 @@ func existingDir(value string, isDir func(string) bool) string {
 	}
 }
 
+// headless says that --headless is an argument of its own, or --headless=…; not a word inside
+// another argument, such as an address.
+func headless(args string) bool {
+	for _, t := range strings.Fields(args) {
+		if t == "--headless" || strings.HasPrefix(t, "--headless=") {
+			return true
+		}
+	}
+	return false
+}
+
 // hiddenBrowser says whether a process is the main process of a browser nobody looks at:
 // headless, and with its profile in a temporary folder. A visible browser is never one, and a
 // headless one with a profile that is kept (a folder of the person) is not either. It
 // returns the profile folder.
 func hiddenBrowser(p *proc, temp []string, isDir func(string) bool) (profile string, ok bool) {
-	if !browserName.MatchString(p.name) || strings.Contains(p.args, "--type=") || !strings.Contains(p.args, "--headless") {
+	if !browserName.MatchString(p.name) || strings.Contains(p.args, "--type=") || !headless(p.args) {
 		return "", false
 	}
 	m := userDataDir.FindStringSubmatch(p.args)
@@ -292,8 +292,9 @@ func tree(procs map[int]*proc, pid int) (ids []int) {
 	return ids
 }
 
-// system says a program is part of the system or an application with windows: it is never an
-// orphan test program.
+// system says a program is an application with windows, a browser or a service of the
+// system: it is never an orphan test program. A program of /usr/bin or /usr/local/bin is not
+// one: a test may leave node behind.
 func system(p *proc) bool {
 	if strings.Contains(p.args, ".app/Contents/") || browserName.MatchString(p.name) {
 		return true
@@ -302,7 +303,7 @@ func system(p *proc) bool {
 	if strings.Contains(exe, "/Library/") {
 		return true
 	}
-	for _, d := range []string{"/System/", "/usr/", "/Library/", "/bin/", "/sbin/", "/Applications/", "/opt/", "/lib/"} {
+	for _, d := range []string{"/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Applications/"} {
 		if strings.HasPrefix(exe, d) {
 			return true
 		}
@@ -350,7 +351,7 @@ func Find(w World) []Item {
 		if !mine(p) || s.Clients > 0 || p.ppid != 1 {
 			continue
 		}
-		test := strings.Contains(strings.ToLower(s.Socket), "test")
+		test := testWord.MatchString(s.Socket) // the word, not "latest"
 		if !test && w.Cwd != nil && len(p.kids) > 0 {
 			cwd := w.Cwd(p.kids)
 			test = true
@@ -364,30 +365,52 @@ func Find(w World) []Item {
 			add(Tmux, p, s.Socket)
 		}
 	}
-	for _, id := range pids { // hidden browsers: the main process, with all its tree
-		if p := procs[id]; mine(p) {
+	// The command lines are read for the few candidates only: the main processes of browsers,
+	// and the heaviest programs whose parent is gone (a processor's hundredth or 200 MB; the
+	// folder of each costs to read, and a parent gone is common).
+	var browsers, orphans []int
+	for _, id := range pids {
+		p := procs[id]
+		if !mine(p) {
+			continue
+		}
+		switch {
+		case browserName.MatchString(p.name):
+			if q := procs[p.ppid]; q == nil || !browserName.MatchString(q.name) {
+				browsers = append(browsers, id)
+			}
+		case id > 1 && p.ppid == 1 && (p.cpu >= 1 || p.rssKB >= 200*1024):
+			orphans = append(orphans, id)
+		}
+	}
+	weight := func(id int) float64 { return procs[id].cpu + procs[id].rssKB/1024/10 }
+	sort.SliceStable(orphans, func(i, j int) bool { return weight(orphans[i]) > weight(orphans[j]) })
+	if len(orphans) > maxOrphans {
+		orphans = orphans[:maxOrphans]
+	}
+	if w.Args != nil && len(browsers)+len(orphans) > 0 {
+		for id, a := range w.Args(append(append([]int{}, browsers...), orphans...)) {
+			if procs[id] != nil {
+				procs[id].args = a
+			}
+		}
+	}
+	for _, id := range browsers { // hidden browsers: the main process, with all its tree
+		if p := procs[id]; !counted[id] {
 			if profile, ok := hiddenBrowser(p, w.Temp, isDir); ok {
 				add(Browser, p, profile)
 			}
 		}
 	}
-	// Orphans: only the ones that weigh (a processor's hundredth or 200 MB) and only the
-	// heaviest few, because reading the folder of each costs; a parent gone is common.
-	var orphans []int
-	for _, id := range pids {
-		if p := procs[id]; id > 1 && p.ppid == 1 && mine(p) && !system(p) && (p.cpu >= 1 || p.rssKB >= 200*1024) {
-			orphans = append(orphans, id)
+	var candidates []int
+	for _, id := range orphans {
+		if !system(procs[id]) {
+			candidates = append(candidates, id)
 		}
 	}
-	sort.SliceStable(orphans, func(i, j int) bool {
-		return procs[orphans[i]].cpu+procs[orphans[i]].rssKB/1024/10 > procs[orphans[j]].cpu+procs[orphans[j]].rssKB/1024/10
-	})
-	if len(orphans) > maxOrphans {
-		orphans = orphans[:maxOrphans]
-	}
-	if len(orphans) > 0 && w.Cwd != nil { // programs working in a temporary folder whose parent is gone
-		cwd := w.Cwd(orphans)
-		for _, id := range orphans {
+	if len(candidates) > 0 && w.Cwd != nil { // programs working in a temporary folder whose parent is gone
+		cwd := w.Cwd(candidates)
+		for _, id := range candidates {
 			if dir := cwd[id]; dir != "" && inside(dir, w.Temp) && !counted[id] {
 				add(Orphan, procs[id], dir)
 			}
@@ -424,7 +447,7 @@ func Scan(ctx context.Context) ([]Item, error) {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	temp := TempDirs()
-	return Find(World{PS: ps, UID: os.Getuid(), Temp: temp, Servers: tmuxServers(ctx, tmuxPIDs(ps, os.Getuid())), Cwd: func(pids []int) map[int]string { return cwds(ctx, pids) }}), nil
+	return Find(World{PS: ps, UID: os.Getuid(), Temp: temp, Servers: tmuxServers(ctx, tmuxPIDs(ps, os.Getuid())), Cwd: func(pids []int) map[int]string { return cwds(ctx, pids) }, Args: func(pids []int) map[int]string { return argsOf(ctx, pids) }}), nil
 }
 
 func run(ctx context.Context, name string, args ...string) (string, error) {
@@ -459,7 +482,7 @@ func TempDirs() []string {
 func tmuxPIDs(ps string, uid int) []int {
 	var out []int
 	for _, p := range parsePS(ps) {
-		if p.uid == uid && p.ppid == 1 && p.name == "tmux" {
+		if p.uid == uid && p.ppid == 1 && (p.name == "tmux" || p.name == "tmux: server") { // the server renames itself on Linux
 			out = append(out, p.pid)
 		}
 	}
@@ -499,6 +522,21 @@ func tmuxServers(ctx context.Context, pids []int) []Server {
 				continue
 			}
 			out = append(out, Server{PID: cur, Socket: filepath.Base(path), Clients: len(strings.Fields(clients))})
+		}
+	}
+	return out
+}
+
+// argsOf reads the command lines of a few processes, to recognise them.
+func argsOf(ctx context.Context, pids []int) map[int]string {
+	out := map[int]string{}
+	o, _ := run(ctx, "ps", ArgsArgs(pids)...)
+	for _, l := range strings.Split(o, "\n") {
+		l = strings.TrimSpace(l)
+		if pid, rest, ok := strings.Cut(l, " "); ok {
+			if n, err := strconv.Atoi(pid); err == nil {
+				out[n] = strings.TrimSpace(rest)
+			}
 		}
 	}
 	return out

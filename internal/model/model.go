@@ -48,6 +48,8 @@ type Worktree struct {
 	Linked bool   `json:"linked"` // a git worktree; false: a full clone
 	Branch string `json:"branch,omitempty"`
 	Bytes  int64  `json:"bytes"` // disk space; -1: not measured yet
+	// SizePartial: some folders could not be read, so it takes at least Bytes.
+	SizePartial bool `json:"size_partial,omitempty"`
 	// Inspected: git has been read. Error says why it could not be.
 	Inspected    bool      `json:"-"`
 	Error        string    `json:"error,omitempty"`

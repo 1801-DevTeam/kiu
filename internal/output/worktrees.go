@@ -84,6 +84,9 @@ func worktreeRow(w model.Worktree, agent, home string, now time.Time) Row {
 	}
 	row := Row{Section: SecWorktrees, Ref: name, Title: branch + "  " + shortPath(w.Path, home),
 		Size: Size(w.Bytes), Bytes: w.Bytes, Key: w.Path}
+	if w.SizePartial {
+		row.Size = "≥" + row.Size // some folders could not be read
+	}
 	if !w.LastCommit.IsZero() {
 		row.Age = age(w.LastCommit, now)
 	}
@@ -148,9 +151,13 @@ func inUse(list []model.Worktree, agents []model.Agent) map[string]string {
 		if a.Stale || a.Disconnected || a.CWD == "" {
 			continue
 		}
+		cwd := a.CWD
+		if real, err := filepath.EvalSymlinks(cwd); err == nil {
+			cwd = real // the copies have real paths
+		}
 		best := ""
 		for _, w := range list {
-			if (a.CWD == w.Path || strings.HasPrefix(a.CWD, w.Path+string(filepath.Separator))) && len(w.Path) > len(best) {
+			if (cwd == w.Path || strings.HasPrefix(cwd, w.Path+string(filepath.Separator))) && len(w.Path) > len(best) {
 				best = w.Path
 			}
 		}

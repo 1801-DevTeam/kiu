@@ -59,13 +59,20 @@ type checkout struct {
 	linked bool   // .git is a file pointing into another repository's worktrees
 	main   string // of a linked worktree: the repository it belongs to
 	remote string
+	err    string // the remote could not be read
 }
 
 // Scan finds the copies under roots, reads git and measures each one, Workers at
 // a time. progress, when not nil, is called after each step, never at once.
 func Scan(ctx context.Context, roots []string, progress func(Progress)) []model.Worktree {
 	found := find(ctx, roots)
-	each(ctx, len(found), func(i int) { found[i].remote = remote(ctx, found[i].path) })
+	each(ctx, len(found), func(i int) {
+		url, err := remote(ctx, found[i].path)
+		found[i].remote = url
+		if err != nil {
+			found[i].err = err.Error()
+		}
+	})
 	list := pick(found)
 	listedPaths := map[string]bool{}
 	for _, w := range list {
@@ -81,8 +88,12 @@ func Scan(ctx context.Context, roots []string, progress func(Progress)) []model.
 	report()
 	each(ctx, len(list), func(i int) {
 		w := list[i]
-		inspect(ctx, &w)
-		w.Bytes = size(ctx, w.Path, listedPaths)
+		if w.Error == "" {
+			inspect(ctx, &w)
+		} else {
+			w.Inspected = true
+		}
+		w.Bytes, w.SizePartial = size(ctx, w.Path, listedPaths)
 		mu.Lock()
 		defer mu.Unlock()
 		list[i] = w
@@ -191,11 +202,12 @@ func readCheckout(dir string) (checkout, bool) {
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(dir, gitdir)
 	}
-	common, _, ok := strings.Cut(filepath.ToSlash(filepath.Clean(gitdir)), "/worktrees/")
-	if !ok {
-		return checkout{}, false // a submodule
+	clean := filepath.ToSlash(filepath.Clean(gitdir))
+	at := strings.LastIndex(clean, "/worktrees/")
+	if at < 0 || strings.Contains(clean[at+len("/worktrees/"):], "/") {
+		return checkout{}, false // a submodule: .../.git/modules/<name>
 	}
-	main := filepath.FromSlash(strings.TrimSuffix(common, "/.git"))
+	main := filepath.FromSlash(strings.TrimSuffix(clean[:at], "/.git"))
 	return checkout{path: dir, linked: true, main: main}, true
 }
 
@@ -259,7 +271,7 @@ func pick(found []checkout) []model.Worktree {
 	var out []model.Worktree
 	for _, c := range found {
 		g := group(c)
-		if !c.linked && clones[g] < 2 {
+		if !c.linked && clones[g] < 2 && c.err == "" { // unreadable: shown, it may be a copy
 			continue
 		}
 		name := remoteName(c.remote)
@@ -270,7 +282,7 @@ func pick(found []checkout) []model.Worktree {
 			}
 			name = filepath.Base(base)
 		}
-		out = append(out, model.Worktree{Path: c.path, Repo: name, Group: g, Linked: c.linked, Bytes: -1})
+		out = append(out, model.Worktree{Path: c.path, Repo: name, Group: g, Linked: c.linked, Bytes: -1, Error: c.err})
 	}
 	slices.SortFunc(out, func(a, b model.Worktree) int {
 		if a.Group != b.Group {
@@ -301,6 +313,8 @@ func parseRemote(url string) (host, path string, ok bool) {
 	if h, _, found := strings.Cut(host, ":"); found {
 		host = h
 	}
+	path, _, _ = strings.Cut(path, "?") // a token may hide in the query
+	path, _, _ = strings.Cut(path, "#")
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
 	return host, path, host != "" && path != ""
 }
@@ -398,9 +412,12 @@ func firstLine(s string) string {
 	return s
 }
 
-func remote(ctx context.Context, dir string) string {
-	out, _ := git(ctx, dir, nil, "config", "--get", "remote.origin.url")
-	return strings.TrimSpace(out)
+func remote(ctx context.Context, dir string) (string, error) {
+	out, err := git(ctx, dir, nil, "config", "--get", "remote.origin.url")
+	if notFound(err) {
+		return "", nil // no origin
+	}
+	return strings.TrimSpace(out), err
 }
 
 // noFilters turns off the clean and smudge programs the repository sets, which
@@ -450,8 +467,23 @@ func inspect(ctx context.Context, w *model.Worktree) {
 	}
 	var empty bool
 	w.Branch, w.Changes, empty = parseStatus(status)
-	if _, err := os.Lstat(filepath.Join(w.Path, ".gitmodules")); err == nil {
-		w.Submodules = true
+	// Submodules, declared or not, are entries of mode 160000 in the index.
+	stage, err := git(ctx, w.Path, nil, "ls-files", "-z", "--stage")
+	if err != nil {
+		fail(err)
+		return
+	}
+	for _, e := range strings.Split(stage, "\x00") {
+		w.Submodules = w.Submodules || strings.HasPrefix(e, "160000 ")
+	}
+	if empty && !w.Linked {
+		// No commit on this branch, but the other local branches count.
+		out, err := git(ctx, w.Path, nil, "rev-list", "--count", "--branches", "--not", "--remotes")
+		if err != nil {
+			fail(err)
+			return
+		}
+		w.LocalCommits, _ = strconv.Atoi(strings.TrimSpace(out))
 	}
 	if !empty {
 		out, err := git(ctx, w.Path, nil, "log", "-1", "--format=%ct")
@@ -551,14 +583,15 @@ func important(paths []string) []string {
 }
 
 // size is the disk space under dir, without the copies listed apart (skip),
-// which are counted on their own. Symbolic links are not followed.
-func size(ctx context.Context, dir string, skip map[string]bool) int64 {
-	var total int64
+// which are counted on their own. Symbolic links are not followed. partial: some
+// of it could not be read, so there is at least that much.
+func size(ctx context.Context, dir string, skip map[string]bool) (total int64, partial bool) {
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return filepath.SkipAll
 		}
 		if err != nil {
+			partial = true // a folder that cannot be read
 			return nil
 		}
 		if d.IsDir() && p != dir && skip[p] {
@@ -566,15 +599,16 @@ func size(ctx context.Context, dir string, skip map[string]bool) int64 {
 		}
 		info, err := d.Info()
 		if err != nil {
+			partial = true
 			return nil
 		}
 		total += blocks(info)
 		return nil
 	})
 	if ctx.Err() != nil {
-		return -1
+		return -1, false
 	}
-	return total
+	return total, partial
 }
 
 // blocks is the space a file takes on disk, or its size where that is unknown.

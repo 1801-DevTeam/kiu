@@ -175,16 +175,16 @@ func TestSizeLeavesNestedCheckoutsOut(t *testing.T) {
 	home := isolate(t)
 	dir := filepath.Join(home, "outer")
 	write(t, filepath.Join(dir, "a"), strings.Repeat("x", 100_000))
-	alone := size(context.Background(), dir, nil)
+	alone, _ := size(context.Background(), dir, nil)
 	write(t, filepath.Join(dir, "inner", ".git"), "gitdir: /elsewhere/.git/worktrees/inner\n")
 	write(t, filepath.Join(dir, "inner", "big"), strings.Repeat("x", 1_000_000))
 	inner := map[string]bool{filepath.Join(dir, "inner"): true}
-	if got := size(context.Background(), dir, inner); got != alone {
+	if got, partial := size(context.Background(), dir, inner); got != alone || partial {
 		t.Errorf("size = %d, want %d: the nested checkout counts on its own", got, alone)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := size(ctx, dir, nil); got != -1 {
+	if got, _ := size(ctx, dir, nil); got != -1 {
 		t.Errorf("cancelled size = %d, want -1", got)
 	}
 }
@@ -195,6 +195,7 @@ func TestRemoteKeyAndName(t *testing.T) {
 		{"https://github.com/acme/api", "github.com/acme/api", "acme/api"},
 		{"https://user@github.com/acme/api.git/", "github.com/acme/api", "acme/api"},
 		{"https://user:s3cret@github.com/acme/api.git", "github.com/acme/api", "acme/api"}, // never the token
+		{"https://github.com/acme/api.git?token=s3cret", "github.com/acme/api", "acme/api"},
 		{"ssh://git@git.example.com:2222/team/tool.git", "git.example.com/team/tool", "team/tool"},
 		{"/srv/repos/tool.git", "", ""},
 		{"../tool", "", ""},
@@ -245,7 +246,8 @@ func TestInspectNeverGuessesClean(t *testing.T) {
 	run(t, dir, "checkout", "-qb", "side")
 	run(t, dir, "commit", "-q", "--allow-empty", "-m", "only here")
 	run(t, dir, "checkout", "-q", "main")
-	write(t, filepath.Join(dir, ".gitmodules"), "")
+	// A submodule entry with no .gitmodules: still a submodule.
+	run(t, dir, "update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,lib")
 	c := testCopy(dir)
 	inspect(context.Background(), &c)
 	if c.Error != "" || c.LocalCommits != 1 || !c.Submodules {
@@ -253,7 +255,8 @@ func TestInspectNeverGuessesClean(t *testing.T) {
 	}
 
 	// A worktree: the branches and the stash stay with the repository.
-	run(t, dir, "stash", "push", "-qum", "x", "--", ".gitmodules")
+	write(t, filepath.Join(dir, "s.txt"), "s")
+	run(t, dir, "stash", "push", "-qum", "x", "--", "s.txt")
 	wt := filepath.Join(home, "wt")
 	run(t, dir, "worktree", "add", "-q", "--detach", wt, "main")
 	l := testCopy(wt)
@@ -272,6 +275,14 @@ func TestInspectNeverGuessesClean(t *testing.T) {
 	if e.Error != "" || !e.LastCommit.IsZero() {
 		t.Errorf("empty = %+v", e)
 	}
+
+	// On a branch with no commit, the other local branches still count.
+	run(t, dir, "checkout", "-q", "--orphan", "fresh")
+	o := testCopy(dir)
+	inspect(context.Background(), &o)
+	if o.Error != "" || o.LocalCommits != 1 {
+		t.Errorf("orphan branch = %+v", o)
+	}
 }
 
 func TestListedReadsRelativePaths(t *testing.T) {
@@ -284,5 +295,36 @@ func TestListedReadsRelativePaths(t *testing.T) {
 	write(t, filepath.Join(base, "gitdir"), strings.Repeat("x", 5000))
 	if got := listed(filepath.Join(home, "r")); len(got) != 0 {
 		t.Errorf("a big file is not read: %q", got)
+	}
+}
+
+func TestReadCheckoutTellsWorktreesFromSubmodules(t *testing.T) {
+	home := isolate(t)
+	for pointer, linked := range map[string]bool{
+		"gitdir: /code/app/.git/worktrees/fix":               true,
+		"gitdir: /code/worktrees/app/.git/modules/lib":       false, // a submodule under a folder named worktrees
+		"gitdir: /code/app/.git/modules/worktrees/lib/inner": false,
+	} {
+		dir := filepath.Join(home, "c")
+		write(t, filepath.Join(dir, ".git"), pointer+"\n")
+		if _, ok := readCheckout(dir); ok != linked {
+			t.Errorf("%s: worktree %v, want %v", pointer, ok, linked)
+		}
+	}
+}
+
+func TestSizeSaysWhenPartial(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	home := isolate(t)
+	locked := filepath.Join(home, "copy", "locked")
+	write(t, filepath.Join(locked, "f"), "x")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o700)
+	if _, partial := size(context.Background(), filepath.Join(home, "copy"), nil); !partial {
+		t.Error("an unreadable folder must make the size partial")
 	}
 }

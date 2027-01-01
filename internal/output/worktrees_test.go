@@ -108,6 +108,18 @@ func TestSizeAndShortPath(t *testing.T) {
 			t.Errorf("Size(%d) = %q, want %q", b, got, want)
 		}
 	}
+	w := model.Worktree{Path: "/p", Repo: "r", Bytes: 2e9, SizePartial: true, Inspected: true}
+	if r := worktreeRow(w, "", "", now); r.Size != "≥2.0 GB" {
+		t.Errorf("partial size = %q", r.Size)
+	}
+	w.Submodules = true
+	if r := worktreeRow(w, "", "", now); r.Status != "unknown" || !strings.Contains(r.Reason, "submodules") {
+		t.Errorf("submodules only = %+v", r)
+	}
+	w.Changes = 1
+	if r := worktreeRow(w, "", "", now); r.Status != "unpublished" || r.Reason != "1 change, submodules not checked" {
+		t.Errorf("submodules and changes = %+v", r)
+	}
 	if got := shortPath("/home/u/code/a", "/home/u"); got != "~/code/a" {
 		t.Errorf("shortPath = %q", got)
 	}

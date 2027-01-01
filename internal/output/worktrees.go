@@ -28,8 +28,9 @@ func worktreeRows(s model.Snapshot, now time.Time) []Row {
 		return nil
 	}
 	type group struct {
-		items []model.Worktree
-		bytes int64
+		items   []model.Worktree
+		bytes   int64
+		partial bool // a size in it is at least
 	}
 	var groups []*group
 	at := map[string]*group{}
@@ -42,6 +43,7 @@ func worktreeRows(s model.Snapshot, now time.Time) []Row {
 		}
 		g.items = append(g.items, w)
 		g.bytes += max(w.Bytes, 0)
+		g.partial = g.partial || w.SizePartial
 	}
 	if !s.WorktreesPartial {
 		for _, g := range groups {
@@ -59,7 +61,7 @@ func worktreeRows(s model.Snapshot, now time.Time) []Row {
 		if len(g.items) > 1 {
 			text := fmt.Sprintf("%s: %d copies", Sanitize(g.items[0].Repo), len(g.items))
 			if !slices.ContainsFunc(g.items, func(w model.Worktree) bool { return w.Bytes < 0 }) {
-				text += ", " + Size(g.bytes)
+				text += ", " + map[bool]string{true: "≥"}[g.partial] + Size(g.bytes)
 			}
 			out = append(out, Row{Section: SecWorktrees, Tone: Dim, Title: text})
 		}
@@ -205,7 +207,7 @@ func Size(b int64) string {
 // WorktreeCount says how many copies a section lists and their total space
 // ("24 · 4.2 GB"), or "" for other sections.
 func WorktreeCount(rows []Row) string {
-	n, total, measured := 0, int64(0), true
+	n, total, measured, atLeast := 0, int64(0), true, ""
 	for _, r := range rows {
 		if r.Section != SecWorktrees || r.Status == "" {
 			continue
@@ -213,6 +215,9 @@ func WorktreeCount(rows []Row) string {
 		n++
 		total += max(r.Bytes, 0)
 		measured = measured && r.Bytes >= 0
+		if strings.HasPrefix(r.Size, "≥") {
+			atLeast = "≥"
+		}
 	}
 	switch {
 	case n == 0:
@@ -220,5 +225,5 @@ func WorktreeCount(rows []Row) string {
 	case !measured:
 		return fmt.Sprintf("%d · measuring", n)
 	}
-	return fmt.Sprintf("%d · %s", n, Size(total))
+	return fmt.Sprintf("%d · %s%s", n, atLeast, Size(total))
 }

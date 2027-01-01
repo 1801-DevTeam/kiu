@@ -207,6 +207,9 @@ func readCheckout(dir string) (checkout, bool) {
 	if at < 0 || strings.Contains(clean[at+len("/worktrees/"):], "/") {
 		return checkout{}, false // a submodule: .../.git/modules/<name>
 	}
+	if _, ok := readSmall(filepath.Join(filepath.FromSlash(clean), "commondir")); !ok {
+		return checkout{}, false // only a worktree's folder has one, not a submodule named worktrees/x
+	}
 	main := filepath.FromSlash(strings.TrimSuffix(clean[:at], "/.git"))
 	return checkout{path: dir, linked: true, main: main}, true
 }
@@ -297,6 +300,8 @@ func pick(found []checkout) []model.Worktree {
 // password or port; ok is false for a local path.
 func parseRemote(url string) (host, path string, ok bool) {
 	u := strings.TrimSpace(url)
+	u, _, _ = strings.Cut(u, "?") // a token may hide in the query
+	u, _, _ = strings.Cut(u, "#")
 	lower := strings.ToLower(u)
 	if u == "" || strings.HasPrefix(u, "/") || strings.HasPrefix(lower, "file:") || strings.HasPrefix(u, ".") {
 		return "", "", false
@@ -313,8 +318,6 @@ func parseRemote(url string) (host, path string, ok bool) {
 	if h, _, found := strings.Cut(host, ":"); found {
 		host = h
 	}
-	path, _, _ = strings.Cut(path, "?") // a token may hide in the query
-	path, _, _ = strings.Cut(path, "#")
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
 	return host, path, host != "" && path != ""
 }
@@ -374,6 +377,10 @@ func git(ctx context.Context, dir string, extra []string, args ...string) (strin
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err == nil && unreadable(stderr.String()) {
+		// git goes on past folders it cannot open: what it says is incomplete.
+		return "", &gitError{msg: firstLine(stderr.String()), code: 0}
+	}
 	if err != nil {
 		e := &gitError{msg: firstLine(stderr.String()), code: -1}
 		var exit *exec.ExitError
@@ -386,6 +393,11 @@ func git(ctx context.Context, dir string, extra []string, args ...string) (strin
 		return "", e
 	}
 	return string(out), nil
+}
+
+// unreadable reports a warning that part of the folder could not be read.
+func unreadable(stderr string) bool {
+	return strings.Contains(stderr, "Permission denied") || strings.Contains(stderr, "could not open")
 }
 
 // gitError is a failed git call: its first line of error and its exit code.
@@ -413,7 +425,7 @@ func firstLine(s string) string {
 }
 
 func remote(ctx context.Context, dir string) (string, error) {
-	out, err := git(ctx, dir, nil, "config", "--get", "remote.origin.url")
+	out, err := git(ctx, dir, nil, "config", "--local", "--get", "remote.origin.url") // --local: fails outside a repository
 	if notFound(err) {
 		return "", nil // no origin
 	}

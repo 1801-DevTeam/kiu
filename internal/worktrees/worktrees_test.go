@@ -23,7 +23,7 @@ func isolate(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_DEFAULT_HASH"} {
 		t.Setenv(v, "") // restored after the test
 		os.Unsetenv(v)
 	}
@@ -196,6 +196,7 @@ func TestRemoteKeyAndName(t *testing.T) {
 		{"https://user@github.com/acme/api.git/", "github.com/acme/api", "acme/api"},
 		{"https://user:s3cret@github.com/acme/api.git", "github.com/acme/api", "acme/api"}, // never the token
 		{"https://github.com/acme/api.git?token=s3cret", "github.com/acme/api", "acme/api"},
+		{"https://git.example?path=/repo&token=s3cret", "", ""},
 		{"ssh://git@git.example.com:2222/team/tool.git", "git.example.com/team/tool", "team/tool"},
 		{"/srv/repos/tool.git", "", ""},
 		{"../tool", "", ""},
@@ -300,13 +301,21 @@ func TestListedReadsRelativePaths(t *testing.T) {
 
 func TestReadCheckoutTellsWorktreesFromSubmodules(t *testing.T) {
 	home := isolate(t)
+	admin := func(p string, commondir bool) string {
+		dir := filepath.Join(home, p)
+		write(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		if commondir {
+			write(t, filepath.Join(dir, "commondir"), "../..\n")
+		}
+		return dir
+	}
 	for pointer, linked := range map[string]bool{
-		"gitdir: /code/app/.git/worktrees/fix":               true,
-		"gitdir: /code/worktrees/app/.git/modules/lib":       false, // a submodule under a folder named worktrees
-		"gitdir: /code/app/.git/modules/worktrees/lib/inner": false,
+		admin("app/.git/worktrees/fix", true):          true,
+		admin("worktrees/app/.git/modules/lib", false): false, // a submodule under a folder named worktrees
+		admin("app/.git/modules/worktrees/lib", false): false, // a submodule named worktrees/lib
 	} {
 		dir := filepath.Join(home, "c")
-		write(t, filepath.Join(dir, ".git"), pointer+"\n")
+		write(t, filepath.Join(dir, ".git"), "gitdir: "+pointer+"\n")
 		if _, ok := readCheckout(dir); ok != linked {
 			t.Errorf("%s: worktree %v, want %v", pointer, ok, linked)
 		}
@@ -326,5 +335,36 @@ func TestSizeSaysWhenPartial(t *testing.T) {
 	defer os.Chmod(locked, 0o700)
 	if _, partial := size(context.Background(), filepath.Join(home, "copy"), nil); !partial {
 		t.Error("an unreadable folder must make the size partial")
+	}
+}
+
+func TestRemoteOfABrokenRepositoryIsAnError(t *testing.T) {
+	home := isolate(t)
+	dir := filepath.Join(home, "broken")
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil { // no HEAD: not a repository
+		t.Fatal(err)
+	}
+	if _, err := remote(context.Background(), dir); err == nil {
+		t.Error("a broken repository must not read as one without a remote")
+	}
+}
+
+func TestUnreadableFolderIsNotClean(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	home := isolate(t)
+	dir := filepath.Join(home, "repo")
+	repo(t, dir, "")
+	locked := filepath.Join(dir, "locked")
+	write(t, filepath.Join(locked, "f"), "x")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o700)
+	w := testCopy(dir)
+	inspect(context.Background(), &w)
+	if w.Error == "" {
+		t.Errorf("git could not read a folder, yet: %+v", w)
 	}
 }

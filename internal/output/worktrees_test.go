@@ -112,6 +112,15 @@ func TestSizeAndShortPath(t *testing.T) {
 	if r := worktreeRow(w, "", "", now); r.Size != "≥2.0 GB" {
 		t.Errorf("partial size = %q", r.Size)
 	}
+	part := worktreeSnap(false)
+	part.Worktrees[2].SizePartial = true
+	rows := Rows(part, now)
+	if n := WorktreeCount(rows); n != "6 · ≥3.3 GB" {
+		t.Errorf("a partial size makes the total at least: %q", n)
+	}
+	if !slices.ContainsFunc(rows, func(r Row) bool { return r.Title == "acme/api: 3 copies, ≥1.2 GB" }) {
+		t.Error("the group total must say at least")
+	}
 	w.Submodules = true
 	if r := worktreeRow(w, "", "", now); r.Status != "unknown" || !strings.Contains(r.Reason, "submodules") {
 		t.Errorf("submodules only = %+v", r)

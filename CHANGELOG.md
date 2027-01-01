@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.10.0
 
 - **Leftovers**: test runs often leave things running and the computer slows down. kiu now
   counts them in the header, `leftovers 3 · 5.5 cpu · 1.2 GB` (yellow; red when together they

@@ -290,3 +290,57 @@ func TestOnlyAfterHalfAnHour(t *testing.T) {
 		t.Errorf("etime %v", d)
 	}
 }
+
+// A browser started by a tool whose name has "chrom" in it (chromedriver) is still a browser's main process.
+func TestBrowserStartedByChromedriver(t *testing.T) {
+	w := world()
+	w.PS += "\n" + line(800, 110, 501, "0.0", 1000, "3-00:00:00", "chromedriver") +
+		"\n" + line(801, 800, 501, "20.0", 90000, "3-00:00:00", "Google Chrome")
+	a := w.Args
+	w.Args = func(pids []int) map[int]string {
+		out := a(pids)
+		out[801] = chromeApp + " --headless=new --user-data-dir=" + tmp + "/cd"
+		return out
+	}
+	w.IsDir = func(d string) bool { return d == tmp+"/cd" || d == tmp+"/profile-x1" }
+	it, ok := byPID(Find(w))[801]
+	if !ok || it.Kind != Browser || it.StartedBy != "codex" {
+		t.Errorf("%+v", it)
+	}
+	if browserName.MatchString("chromedriver") || browserName.MatchString("chrome-remote-desktop") {
+		t.Error("only whole names of browsers")
+	}
+}
+
+// The cap on orphans is on what is left after the system ones are dropped: heavy services do
+// not push out a test program.
+func TestOrphanCapComesAfterTheSystemOnesAreDropped(t *testing.T) {
+	var lines []string
+	args := map[int]string{}
+	for i := 0; i < 60; i++ {
+		pid := 1000 + i
+		lines = append(lines, line(pid, 1, 501, "50.0", 1000, "5-00:00:00", "svc"))
+		args[pid] = "/usr/libexec/svc" + strconv.Itoa(i)
+	}
+	lines = append(lines, line(2000, 1, 501, "2.0", 1000, "5-00:00:00", "node"))
+	args[2000] = "/usr/bin/node /tmp/z/sim.js"
+	w := World{PS: strings.Join(lines, "\n"), UID: 501, Temp: []string{"/tmp"},
+		Args: func(pids []int) map[int]string {
+			out := map[int]string{}
+			for _, p := range pids {
+				out[p] = args[p]
+			}
+			return out
+		},
+		Cwd: func(pids []int) map[int]string {
+			out := map[int]string{}
+			for _, p := range pids {
+				out[p] = "/tmp/z"
+			}
+			return out
+		}}
+	items := Find(w)
+	if len(items) != 1 || items[0].PID != 2000 {
+		t.Errorf("%+v", items)
+	}
+}

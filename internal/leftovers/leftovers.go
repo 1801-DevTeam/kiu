@@ -188,7 +188,9 @@ func parsePS(out string) map[int]*proc {
 
 var (
 	userDataDir = regexp.MustCompile(`--user-data-dir=(.*?)(?: --| -[A-Za-z]| [a-z][a-z0-9+.-]*://|$)`)
-	browserName = regexp.MustCompile(`(?i)(chrom|headless_shell|firefox|safari|msedge|microsoft edge|brave)`)
+	// browserName is the whole name of a browser program, not a piece of it: chromedriver and
+	// other tools that only have "chrom" in their name are not browsers.
+	browserName = regexp.MustCompile(`(?i)^(google chrome( helper.*)?|chrome|chromium(-browser)?|chrome_.*|chrome-headless-shell|headless_shell|firefox(-bin|-esr)?|safari|msedge|microsoft edge.*|brave( browser.*)?|brave-browser)$`)
 	testWord    = regexp.MustCompile(`(?i)(^|[-_.])(kiu)?tests?($|[-_.0-9])`)
 )
 
@@ -376,22 +378,35 @@ func Find(w World) []Item {
 		}
 		switch {
 		case browserName.MatchString(p.name):
-			if q := procs[p.ppid]; q == nil || !browserName.MatchString(q.name) {
+			if q := procs[p.ppid]; q == nil || !browserName.MatchString(q.name) { // a browser started by a tool (chromedriver) is a main process
 				browsers = append(browsers, id)
 			}
 		case id > 1 && p.ppid == 1 && (p.cpu >= 1 || p.rssKB >= 200*1024):
 			orphans = append(orphans, id)
 		}
 	}
-	weight := func(id int) float64 { return procs[id].cpu + procs[id].rssKB/1024/10 }
-	sort.SliceStable(orphans, func(i, j int) bool { return weight(orphans[i]) > weight(orphans[j]) })
-	if len(orphans) > maxOrphans {
-		orphans = orphans[:maxOrphans]
-	}
-	if w.Args != nil && len(browsers)+len(orphans) > 0 {
-		for id, a := range w.Args(append(append([]int{}, browsers...), orphans...)) {
+	readArgs := func(ids []int) {
+		if w.Args == nil || len(ids) == 0 {
+			return
+		}
+		for id, a := range w.Args(ids) {
 			if procs[id] != nil {
 				procs[id].args = a
+			}
+		}
+	}
+	readArgs(browsers)
+	// Orphans, the heaviest first, in rounds: the command lines of a few are read, the system
+	// ones are dropped, and the round goes on until enough are left. The cap is on what is left.
+	weight := func(id int) float64 { return procs[id].cpu + procs[id].rssKB/1024/10 }
+	sort.SliceStable(orphans, func(i, j int) bool { return weight(orphans[i]) > weight(orphans[j]) })
+	var candidates []int
+	for i := 0; i < len(orphans) && len(candidates) < maxOrphans && i < maxOrphans*4; i += maxOrphans {
+		chunk := orphans[i:min(i+maxOrphans, len(orphans))]
+		readArgs(chunk)
+		for _, id := range chunk {
+			if !system(procs[id]) && len(candidates) < maxOrphans {
+				candidates = append(candidates, id)
 			}
 		}
 	}
@@ -400,12 +415,6 @@ func Find(w World) []Item {
 			if profile, ok := hiddenBrowser(p, w.Temp, isDir); ok {
 				add(Browser, p, profile)
 			}
-		}
-	}
-	var candidates []int
-	for _, id := range orphans {
-		if !system(procs[id]) {
-			candidates = append(candidates, id)
 		}
 	}
 	if len(candidates) > 0 && w.Cwd != nil { // programs working in a temporary folder whose parent is gone

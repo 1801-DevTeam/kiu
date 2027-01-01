@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.11.0
 
 - **Order**: the five views are now `1` all, `2` agents, `3` ci, `4` prs, `5` worktrees, so the
   keys `2`, `3` and `4` change (`kiu prs`, `kiu agents` and the other commands are as before). In

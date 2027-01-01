@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.0
 
 - **Worktrees**: a new view, key `5` or `kiu worktrees` (also with `--once` and `--json`),
   lists the git worktrees and the repositories cloned more than once on this computer, the

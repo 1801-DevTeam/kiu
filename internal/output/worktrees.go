@@ -103,6 +103,8 @@ func worktreeRow(w model.Worktree, agent, home string, now time.Time) Row {
 		}
 	case w.Changes > 0 || w.LocalCommits > 0 || w.Stash:
 		row.Status, row.Tone, row.Reason = "unpublished", Warn, strings.Join(lost, ", ")
+	case w.Submodules && len(lost) == 0:
+		row.Status, row.Tone, row.Reason = "unknown", Warn, "has submodules: changes inside them are not checked"
 	case len(w.Ignored) > 0:
 		row.Status, row.Tone, row.Reason = "local files", Warn, strings.Join(lost, ", ")+" (ignored by git)"
 	case !w.LastCommit.IsZero() && now.Sub(w.LastCommit) >= idleAfter:
@@ -124,6 +126,9 @@ func wouldLose(w model.Worktree) []string {
 	}
 	if w.Stash {
 		out = append(out, "stash")
+	}
+	if w.Submodules && (w.Changes > 0 || w.LocalCommits > 0 || w.Stash || len(w.Ignored) > 0) {
+		out = append(out, "submodules not checked")
 	}
 	for i, f := range w.Ignored {
 		if i == 2 {

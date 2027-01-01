@@ -52,9 +52,10 @@ type Worktree struct {
 	Inspected    bool      `json:"-"`
 	Error        string    `json:"error,omitempty"`
 	LastCommit   time.Time `json:"last_commit,omitzero"`
-	Changes      int       `json:"changes"`       // modified and untracked files
-	LocalCommits int       `json:"local_commits"` // commits on no remote
-	Stash        bool      `json:"stash"`
+	Changes      int       `json:"changes"`           // modified and untracked files
+	LocalCommits int       `json:"local_commits"`     // commits on no remote
+	Stash        bool      `json:"stash"`             // of a clone; a worktree shares its repository's
+	Submodules   bool      `json:"submodules"`        // changes inside them are not checked
 	Ignored      []string  `json:"ignored,omitempty"` // ignored files that matter: .env, local databases
 }
 

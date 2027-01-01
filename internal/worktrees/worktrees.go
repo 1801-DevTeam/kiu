@@ -9,6 +9,7 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -66,6 +67,10 @@ func Scan(ctx context.Context, roots []string, progress func(Progress)) []model.
 	found := find(ctx, roots)
 	each(ctx, len(found), func(i int) { found[i].remote = remote(ctx, found[i].path) })
 	list := pick(found)
+	listedPaths := map[string]bool{}
+	for _, w := range list {
+		listedPaths[w.Path] = true
+	}
 	var mu sync.Mutex
 	done := 0
 	report := func() {
@@ -77,7 +82,7 @@ func Scan(ctx context.Context, roots []string, progress func(Progress)) []model.
 	each(ctx, len(list), func(i int) {
 		w := list[i]
 		inspect(ctx, &w)
-		w.Bytes = size(ctx, w.Path)
+		w.Bytes = size(ctx, w.Path, listedPaths)
 		mu.Lock()
 		defer mu.Unlock()
 		list[i] = w
@@ -174,11 +179,9 @@ func readCheckout(dir string) (checkout, bool) {
 		return checkout{}, false
 	case info.IsDir():
 		return checkout{path: dir}, true
-	case !info.Mode().IsRegular() || info.Size() > 4096:
-		return checkout{}, false
 	}
-	data, err := os.ReadFile(p)
-	if err != nil {
+	data, ok := readSmall(p)
+	if !ok {
 		return checkout{}, false
 	}
 	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
@@ -197,24 +200,42 @@ func readCheckout(dir string) (checkout, bool) {
 }
 
 // listed returns the folders of the worktrees a repository records, read from
-// .git/worktrees/*/gitdir. Worktrees whose folder is gone are left out.
+// .git/worktrees/*/gitdir. Worktrees whose folder is gone are left out later.
 func listed(repo string) []string {
-	entries, err := os.ReadDir(filepath.Join(repo, ".git", "worktrees"))
+	base := filepath.Join(repo, ".git", "worktrees")
+	entries, err := os.ReadDir(base)
 	if err != nil {
 		return nil
 	}
 	var out []string
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(repo, ".git", "worktrees", e.Name(), "gitdir"))
-		if err != nil || len(data) > 4096 {
+		data, ok := readSmall(filepath.Join(base, e.Name(), "gitdir"))
+		if !ok {
 			continue
 		}
-		dir := filepath.Dir(strings.TrimSpace(string(data))) // it names the worktree's .git file
-		if filepath.IsAbs(dir) {
-			out = append(out, dir)
+		file := strings.TrimSpace(string(data)) // the worktree's .git file
+		if !filepath.IsAbs(file) {              // worktree.useRelativePaths
+			file = filepath.Join(base, e.Name(), file)
 		}
+		out = append(out, filepath.Dir(filepath.Clean(file)))
 	}
 	return out
+}
+
+// readSmall reads a small regular file: git's pointer files are one line. A
+// big file or anything else (a pipe) is not read.
+func readSmall(p string) ([]byte, bool) {
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return nil, false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	return data, err == nil && len(data) <= 4096
 }
 
 // pick keeps the linked worktrees and the clones of repositories cloned more
@@ -260,45 +281,52 @@ func pick(found []checkout) []model.Worktree {
 	return out
 }
 
-// remoteKey turns a remote address into host/owner/name, the same for every
-// way of writing it; "" for a local path.
-func remoteKey(url string) string {
-	u := strings.ToLower(strings.TrimSpace(url))
-	if u == "" || strings.HasPrefix(u, "/") || strings.HasPrefix(u, "file:") || strings.HasPrefix(u, ".") {
-		return ""
+// parseRemote splits a remote address into host and path, without the user,
+// password or port; ok is false for a local path.
+func parseRemote(url string) (host, path string, ok bool) {
+	u := strings.TrimSpace(url)
+	lower := strings.ToLower(u)
+	if u == "" || strings.HasPrefix(u, "/") || strings.HasPrefix(lower, "file:") || strings.HasPrefix(u, ".") {
+		return "", "", false
 	}
 	if i := strings.Index(u, "://"); i >= 0 {
 		u = u[i+3:]
-	} else if host, path, ok := strings.Cut(u, ":"); ok { // git@host:owner/name
-		u = host + "/" + path
+	} else if h, rest, found := strings.Cut(u, ":"); found { // user@host:owner/name
+		u = h + "/" + rest
 	}
-	if at := strings.Index(u, "@"); at >= 0 && at < strings.Index(u+"/", "/") {
-		u = u[at+1:] // user@
+	host, path, _ = strings.Cut(u, "/")
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		host = host[at+1:] // user:password@, never shown
 	}
-	host, path, _ := strings.Cut(u, "/")
-	if h, _, ok := strings.Cut(host, ":"); ok { // host:port
+	if h, _, found := strings.Cut(host, ":"); found {
 		host = h
 	}
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	if host == "" || path == "" {
+	return host, path, host != "" && path != ""
+}
+
+// remoteKey turns a remote address into host/owner/name, the same for every
+// way of writing it; "" for a local path.
+func remoteKey(url string) string {
+	host, path, ok := parseRemote(url)
+	if !ok {
 		return ""
 	}
-	return host + "/" + path
+	return strings.ToLower(host + "/" + path)
 }
 
 // remoteName is owner/name from a remote address, as written in it; "" for a
 // local path.
 func remoteName(url string) string {
-	key := remoteKey(url)
-	if key == "" {
+	_, path, ok := parseRemote(url)
+	if !ok {
 		return ""
 	}
-	url = strings.TrimSuffix(strings.Trim(strings.TrimSpace(url), "/"), ".git")
-	parts := strings.FieldsFunc(url, func(r rune) bool { return r == '/' || r == ':' })
+	parts := strings.Split(path, "/")
 	if n := len(parts); n >= 2 {
 		return parts[n-2] + "/" + parts[n-1]
 	}
-	return parts[len(parts)-1]
+	return path
 }
 
 // gitTimeout bounds every git call.
@@ -313,6 +341,7 @@ var safe = []string{
 	"-c", "diff.external=",
 	"-c", "log.showSignature=false",
 	"-c", "status.submoduleSummary=false",
+	"-c", "protocol.allow=never", // a partial clone must not fetch what it lacks
 }
 
 // git runs git in dir, read only, and returns its output.
@@ -321,7 +350,7 @@ func git(ctx context.Context, dir string, extra []string, args ...string) (strin
 	defer cancel()
 	all := append(append(append([]string{"-C", dir}, safe...), extra...), args...)
 	cmd := exec.CommandContext(ctx, "git", all...)
-	env := []string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C"}
+	env := []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C"}
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "GIT_") && !strings.HasPrefix(e, "LC_ALL=") { // a GIT_DIR of the caller must not leak in
 			env = append(env, e)
@@ -332,12 +361,32 @@ func git(ctx context.Context, dir string, extra []string, args ...string) (strin
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if msg := firstLine(stderr.String()); msg != "" {
-			return "", errors.New(msg)
+		e := &gitError{msg: firstLine(stderr.String()), code: -1}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			e.code = exit.ExitCode()
 		}
-		return "", err
+		if e.msg == "" {
+			e.msg = err.Error()
+		}
+		return "", e
 	}
 	return string(out), nil
+}
+
+// gitError is a failed git call: its first line of error and its exit code.
+type gitError struct {
+	msg  string
+	code int
+}
+
+func (e *gitError) Error() string { return e.msg }
+
+// notFound reports an exit code of 1 with nothing on stderr: git config and
+// rev-parse --quiet saying that what was asked for does not exist.
+func notFound(err error) bool {
+	var e *gitError
+	return errors.As(err, &e) && e.code == 1 && strings.HasPrefix(e.msg, "exit status")
 }
 
 func firstLine(s string) string {
@@ -358,8 +407,11 @@ func remote(ctx context.Context, dir string) string {
 // git status could otherwise run. A name it cannot pass safely stops the reading.
 func noFilters(ctx context.Context, dir string) ([]string, error) {
 	out, err := git(ctx, dir, nil, "config", "-z", "--name-only", "--get-regexp", `^filter\.`)
+	if notFound(err) {
+		return nil, nil // no filter
+	}
 	if err != nil {
-		return nil, nil // exit 1: no filter
+		return nil, err
 	}
 	var extra []string
 	for _, name := range strings.Split(out, "\x00") {
@@ -379,45 +431,87 @@ func noFilters(ctx context.Context, dir string) ([]string, error) {
 	return extra, nil
 }
 
-// inspect fills in what git says about the copy.
+// inspect fills in what git says about the copy. Whatever cannot be read is an
+// error: a copy is never called clean on a guess.
 func inspect(ctx context.Context, w *model.Worktree) {
 	w.Inspected = true
+	fail := func(err error) { w.Error = err.Error() }
 	extra, err := noFilters(ctx, w.Path)
 	if err != nil {
-		w.Error = err.Error()
+		fail(err)
 		return
 	}
+	// Submodules are not entered: their own settings are not checked here.
 	status, err := git(ctx, w.Path, extra, "status", "--porcelain=v2", "--branch", "-z",
-		"--ignore-submodules=all", "--untracked-files=normal")
+		"--ignore-submodules=dirty", "--untracked-files=normal")
 	if err != nil {
-		w.Error = err.Error()
+		fail(err)
 		return
 	}
-	w.Branch, w.Changes = parseStatus(status)
-	if out, err := git(ctx, w.Path, nil, "log", "-1", "--format=%ct"); err == nil {
-		if sec, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64); err == nil {
-			w.LastCommit = time.Unix(sec, 0)
+	var empty bool
+	w.Branch, w.Changes, empty = parseStatus(status)
+	if _, err := os.Lstat(filepath.Join(w.Path, ".gitmodules")); err == nil {
+		w.Submodules = true
+	}
+	if !empty {
+		out, err := git(ctx, w.Path, nil, "log", "-1", "--format=%ct")
+		if err != nil {
+			fail(err)
+			return
 		}
-	}
-	if !w.LastCommit.IsZero() {
-		if out, err := git(ctx, w.Path, nil, "rev-list", "--count", "HEAD", "--not", "--remotes"); err == nil {
-			w.LocalCommits, _ = strconv.Atoi(strings.TrimSpace(out))
+		sec, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		if err != nil {
+			fail(errors.New("unreadable last commit"))
+			return
 		}
+		w.LastCommit = time.Unix(sec, 0)
+		// A clone loses every local branch with its folder; a worktree only
+		// what its own checkout holds, since its branches stay in the repository.
+		count := []string{"rev-list", "--count", "HEAD"}
+		if !w.Linked {
+			count = append(count, "--branches")
+		}
+		out, err = git(ctx, w.Path, nil, append(count, "--not", "--remotes")...)
+		if err != nil {
+			fail(err)
+			return
+		}
+		w.LocalCommits, _ = strconv.Atoi(strings.TrimSpace(out))
 	}
-	_, err = git(ctx, w.Path, nil, "rev-parse", "--verify", "--quiet", "refs/stash")
-	w.Stash = err == nil
-	if out, err := git(ctx, w.Path, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"); err == nil {
-		w.Ignored = important(strings.Split(out, "\x00"))
+	if !w.Linked { // the stash is shared by the worktrees of a repository
+		_, err := git(ctx, w.Path, nil, "rev-parse", "--verify", "--quiet", "refs/stash")
+		if err != nil && !notFound(err) {
+			fail(err)
+			return
+		}
+		w.Stash = err == nil
 	}
+	out, err := git(ctx, w.Path, nil, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, importantSpecs...)...)
+	if err != nil {
+		fail(err)
+		return
+	}
+	w.Ignored = important(strings.Split(out, "\x00"))
+}
+
+// importantSpecs match the ignored files that would be lost with the folder:
+// environment files and local databases, also inside ignored folders, except in
+// dependencies.
+var importantSpecs = []string{
+	":(glob,icase)**/.env", ":(glob,icase)**/.env.*",
+	":(glob,icase)**/*.sqlite", ":(glob,icase)**/*.sqlite3", ":(glob,icase)**/*.db",
+	":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/vendor/**",
 }
 
 // parseStatus reads the branch and counts the changed and untracked files in
 // git status --porcelain=v2 --branch -z.
-func parseStatus(out string) (branch string, changes int) {
+func parseStatus(out string) (branch string, changes int, empty bool) {
 	fields := strings.Split(out, "\x00")
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
 		switch {
+		case f == "# branch.oid (initial)": // no commit yet
+			empty = true
 		case strings.HasPrefix(f, "# branch.head "):
 			branch = strings.TrimPrefix(f, "# branch.head ")
 		case strings.HasPrefix(f, "2 "): // a rename: the old path follows
@@ -430,7 +524,7 @@ func parseStatus(out string) (branch string, changes int) {
 	if branch == "(detached)" {
 		branch = "detached"
 	}
-	return branch, changes
+	return branch, changes, empty
 }
 
 // important picks, among ignored files, those that would be lost with the
@@ -456,9 +550,9 @@ func important(paths []string) []string {
 	return out
 }
 
-// size is the disk space under dir, without the checkouts nested in it, which
-// are counted on their own. Symbolic links are not followed.
-func size(ctx context.Context, dir string) int64 {
+// size is the disk space under dir, without the copies listed apart (skip),
+// which are counted on their own. Symbolic links are not followed.
+func size(ctx context.Context, dir string, skip map[string]bool) int64 {
 	var total int64
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -467,10 +561,8 @@ func size(ctx context.Context, dir string) int64 {
 		if err != nil {
 			return nil
 		}
-		if d.IsDir() && p != dir && d.Name() != ".git" {
-			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
-				return filepath.SkipDir
-			}
+		if d.IsDir() && p != dir && skip[p] {
+			return filepath.SkipDir
 		}
 		info, err := d.Info()
 		if err != nil {

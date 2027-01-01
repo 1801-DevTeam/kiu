@@ -776,7 +776,9 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	b := &m.boxes[i]
 	inner := max(h-2, 0)
 	b.rows = rows
-	if b.cursor > 0 && b.key != "" { // the cursor stays on its row; at the top it stays at the top
+	// The cursor stays on its row; at the top it stays at the top, except on a
+	// copy, so that Enter never opens another folder after the rows are sorted.
+	if (b.cursor > 0 || i == worktreesBox) && b.key != "" {
 		if at := slices.IndexFunc(rows, func(r output.Row) bool { return r.Key == b.key }); at >= 0 {
 			b.cursor = at
 		}

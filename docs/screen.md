@@ -44,19 +44,22 @@ word:
 
 - `in use`: an agent session kiu knows about works in that folder.
 - `unpublished`: changes, commits that are on no remote, or a stash. The row says which.
+  For a clone every local branch counts, and its stash; a worktree's other branches and the
+  stash stay in its repository, so only its own checkout counts.
 - `local files`: nothing unpublished, but files git ignores that would be lost with the
   folder, such as `.env` or a local database.
 - `idle`: no commit for 7 days or more, and nothing unpublished.
 - `clean`: nothing unpublished.
-- `unknown`: git could not read it (for example a repository of another user).
+- `unknown`: git could not read it (for example a repository of another user), or it has
+  submodules, whose changes are not checked.
 
 It searches your home folder, or the folders in `worktree_roots`, skipping hidden folders,
 `node_modules`, `vendor` and system folders; worktrees kept in a hidden folder (such as
 `.claude/worktrees`) are found through their repository. Measuring takes a while, so it runs
 in the background, a few folders at a time, when the view opens, and again with `r` or after
 10 minutes in the view; never at every refresh. git is only read: without optional locks,
-and with the repository's hooks, filters, fsmonitor and signature checks turned off, since
-a repository found on disk may be anybody's. The paths stay on screen: kiu writes none to
+with the repository's hooks, filters, fsmonitor and signature checks turned off, and with no
+fetching, not even for a partial clone, since a repository found on disk may be anybody's. The paths stay on screen: kiu writes none to
 disk.
 
 ## Refresh

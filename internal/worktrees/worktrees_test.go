@@ -23,6 +23,10 @@ func isolate(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		t.Setenv(v, "") // restored after the test
+		os.Unsetenv(v)
+	}
 	return home
 }
 
@@ -100,11 +104,12 @@ func TestInspectSaysWhatWouldBeLost(t *testing.T) {
 	home := isolate(t)
 	dir := filepath.Join(home, "app")
 	repo(t, dir, "")
-	write(t, filepath.Join(dir, ".gitignore"), ".env\n*.sqlite\nnode_modules/\n.env.example\n")
+	write(t, filepath.Join(dir, ".gitignore"), ".env\n*.sqlite\nnode_modules/\n.env.example\ndata/\n")
 	write(t, filepath.Join(dir, ".env"), "SECRET=x\n")
 	write(t, filepath.Join(dir, ".env.example"), "SECRET=\n")
 	write(t, filepath.Join(dir, "database", "app.sqlite"), "db")
-	write(t, filepath.Join(dir, "node_modules", "x", ".env"), "ignored folder: collapsed")
+	write(t, filepath.Join(dir, "node_modules", "x", ".env"), "a dependency's: not ours")
+	write(t, filepath.Join(dir, "data", "local.db"), "inside an ignored folder")
 	run(t, dir, "add", ".gitignore")
 	run(t, dir, "commit", "-qm", "ignore")
 	write(t, filepath.Join(dir, "README"), "changed\n")
@@ -117,7 +122,8 @@ func TestInspectSaysWhatWouldBeLost(t *testing.T) {
 	if w.Error != "" || w.Branch != "main" || w.Changes != 2 || !w.Stash || w.LocalCommits != 2 || w.LastCommit.IsZero() {
 		t.Errorf("inspect = %+v", w)
 	}
-	if !slices.Equal(w.Ignored, []string{".env", "app.sqlite"}) {
+	slices.Sort(w.Ignored)
+	if !slices.Equal(w.Ignored, []string{".env", "app.sqlite", "local.db"}) {
 		t.Errorf("ignored = %q", w.Ignored)
 	}
 }
@@ -169,15 +175,16 @@ func TestSizeLeavesNestedCheckoutsOut(t *testing.T) {
 	home := isolate(t)
 	dir := filepath.Join(home, "outer")
 	write(t, filepath.Join(dir, "a"), strings.Repeat("x", 100_000))
-	alone := size(context.Background(), dir)
+	alone := size(context.Background(), dir, nil)
 	write(t, filepath.Join(dir, "inner", ".git"), "gitdir: /elsewhere/.git/worktrees/inner\n")
 	write(t, filepath.Join(dir, "inner", "big"), strings.Repeat("x", 1_000_000))
-	if got := size(context.Background(), dir); got != alone {
+	inner := map[string]bool{filepath.Join(dir, "inner"): true}
+	if got := size(context.Background(), dir, inner); got != alone {
 		t.Errorf("size = %d, want %d: the nested checkout counts on its own", got, alone)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := size(ctx, dir); got != -1 {
+	if got := size(ctx, dir, nil); got != -1 {
 		t.Errorf("cancelled size = %d, want -1", got)
 	}
 }
@@ -187,6 +194,7 @@ func TestRemoteKeyAndName(t *testing.T) {
 		{"git@github.com:Acme/API.git", "github.com/acme/api", "Acme/API"},
 		{"https://github.com/acme/api", "github.com/acme/api", "acme/api"},
 		{"https://user@github.com/acme/api.git/", "github.com/acme/api", "acme/api"},
+		{"https://user:s3cret@github.com/acme/api.git", "github.com/acme/api", "acme/api"}, // never the token
 		{"ssh://git@git.example.com:2222/team/tool.git", "git.example.com/team/tool", "team/tool"},
 		{"/srv/repos/tool.git", "", ""},
 		{"../tool", "", ""},
@@ -201,10 +209,10 @@ func TestRemoteKeyAndName(t *testing.T) {
 func TestParseStatus(t *testing.T) {
 	out := "# branch.oid abc\x00# branch.head feat/x\x001 .M N... 100644 100644 100644 a b README\x00" +
 		"2 R. N... 100644 100644 100644 a b R100 new\x00old\x00? tmp\x00"
-	if b, n := parseStatus(out); b != "feat/x" || n != 3 {
+	if b, n, empty := parseStatus(out); b != "feat/x" || n != 3 || empty {
 		t.Errorf("parseStatus = %q %d", b, n)
 	}
-	if b, _ := parseStatus("# branch.head (detached)\x00"); b != "detached" {
+	if b, _, _ := parseStatus("# branch.head (detached)\x00"); b != "detached" {
 		t.Errorf("detached = %q", b)
 	}
 }
@@ -217,5 +225,64 @@ func TestRoots(t *testing.T) {
 	}
 	if got, _ := Roots(nil); !slices.Equal(got, []string{home}) {
 		t.Errorf("default roots = %q", got)
+	}
+}
+
+func TestInspectNeverGuessesClean(t *testing.T) {
+	home := isolate(t)
+	// Not a repository any more: an error, not "nothing unpublished".
+	w := testCopy(filepath.Join(home, "gone"))
+	os.MkdirAll(w.Path, 0o700)
+	inspect(context.Background(), &w)
+	if w.Error == "" {
+		t.Errorf("inspect of a broken copy = %+v", w)
+	}
+
+	// A clone: commits on another local branch count, and so do submodules.
+	dir := filepath.Join(home, "repo")
+	repo(t, dir, "")
+	run(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD") // main is published
+	run(t, dir, "checkout", "-qb", "side")
+	run(t, dir, "commit", "-q", "--allow-empty", "-m", "only here")
+	run(t, dir, "checkout", "-q", "main")
+	write(t, filepath.Join(dir, ".gitmodules"), "")
+	c := testCopy(dir)
+	inspect(context.Background(), &c)
+	if c.Error != "" || c.LocalCommits != 1 || !c.Submodules {
+		t.Errorf("clone = %+v", c)
+	}
+
+	// A worktree: the branches and the stash stay with the repository.
+	run(t, dir, "stash", "push", "-qum", "x", "--", ".gitmodules")
+	wt := filepath.Join(home, "wt")
+	run(t, dir, "worktree", "add", "-q", "--detach", wt, "main")
+	l := testCopy(wt)
+	l.Linked = true
+	inspect(context.Background(), &l)
+	if l.Error != "" || l.LocalCommits != 0 || l.Stash {
+		t.Errorf("worktree = %+v", l)
+	}
+
+	// A repository with no commit yet.
+	empty := filepath.Join(home, "empty")
+	os.MkdirAll(empty, 0o700)
+	run(t, empty, "init", "-q")
+	e := testCopy(empty)
+	inspect(context.Background(), &e)
+	if e.Error != "" || !e.LastCommit.IsZero() {
+		t.Errorf("empty = %+v", e)
+	}
+}
+
+func TestListedReadsRelativePaths(t *testing.T) {
+	home := isolate(t)
+	base := filepath.Join(home, "r", ".git", "worktrees", "x")
+	write(t, filepath.Join(base, "gitdir"), "../../../../wt/.git\n")
+	if got := listed(filepath.Join(home, "r")); !slices.Equal(got, []string{filepath.Join(home, "wt")}) {
+		t.Errorf("listed = %q", got)
+	}
+	write(t, filepath.Join(base, "gitdir"), strings.Repeat("x", 5000))
+	if got := listed(filepath.Join(home, "r")); len(got) != 0 {
+		t.Errorf("a big file is not read: %q", got)
 	}
 }

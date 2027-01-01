@@ -43,6 +43,7 @@ var Options = []Option{
 	{Tab: "Ready rules", Key: "approval_comment.reject", Label: "Rejection text", Help: "The words in the comment that mean no. One no wins over the approvals of others."},
 	{Tab: "Agents", Key: "notifications", Label: "Notifications", Help: "Desktop notification when an agent stops to ask for your permission or an answer."},
 	{Tab: "Agents", Key: "stale_hours", Label: "Stale after (hours)", Step: 1, Help: "A session with no activity for this long is dimmed and no longer counts as waiting."},
+	{Tab: "Agents", Key: "worktree_roots", Label: "Worktree folders", Empty: "your home folder", Help: "Where the worktrees view (key 5) looks for git worktrees and repeated clones, such as ~/code. Separate them with commas."},
 	{Tab: "Agents", Key: "ai_limits", Label: "AI limits", Help: "The line at the top with how much of your Claude and Codex subscriptions is used."},
 	{Tab: "Screen", Key: "refresh_seconds", Label: "Every (seconds)", Step: 30, Help: "How long to wait between two readings of GitHub (minimum 30)."},
 	{Tab: "Screen", Key: "request_budget", Label: "Calls per refresh", Step: 10, Help: "The most REST calls one reading may make (minimum 3); pull requests are read apart. If it is not enough, what is left out says not refreshed."},
@@ -84,6 +85,8 @@ func (c Config) Value(key string) any {
 		return c.Notifications
 	case "require_approval":
 		return c.RequireApproval
+	case "worktree_roots":
+		return c.WorktreeRoots
 	case "approval_comment.enabled":
 		return c.ApprovalRule.Enabled
 	case "approval_comment.authors":

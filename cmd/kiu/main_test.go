@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -188,5 +189,62 @@ func TestConfigFileSave(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); len(left) != 1 {
 		t.Errorf("files left behind: %v", left)
+	}
+}
+
+func TestWorktreesOnceReadsNoGitHub(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		t.Setenv(v, "")
+		os.Unsetenv(v)
+	}
+	repo := filepath.Join(home, "code", "api")
+	git := func(dir string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(repo, "init", "-q")
+	git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+	git(repo, "worktree", "add", "-q", "-b", "fix", filepath.Join(home, "code", "api-fix"))
+
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfg, []byte(`worktree_roots = ["~/code"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	// noGH fails every gh call: the worktrees view must not need one.
+	if code := run([]string{"worktrees", "--once", "--config", cfg}, strings.NewReader(""), &out, &errb, noGH{}); code != 0 {
+		t.Fatalf("code %d: %s", code, errb.String())
+	}
+	for _, want := range []string{"WORKTREES · 1 · ", "api  fix  ~/code/api-fix", "1 local commit"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	run([]string{"worktrees", "--json", "--config", cfg}, strings.NewReader(""), &out, &errb, noGH{})
+	var snap struct {
+		Worktrees []struct {
+			Path   string `json:"path"`
+			Linked bool   `json:"linked"`
+		} `json:"worktrees"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &snap); err != nil || len(snap.Worktrees) != 1 || !snap.Worktrees[0].Linked {
+		t.Errorf("json: %v %s", err, out.String())
 	}
 }

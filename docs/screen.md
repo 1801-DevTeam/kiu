@@ -23,13 +23,44 @@ stays there until you press a key: `o` opens the options, `q` quits, any other k
 Under the totals, one line shows how much of your Claude and Codex subscriptions is used
 (see [AI limits](agents.md#ai-limits)).
 
-Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`. Pass one
-as an argument (`kiu prs`, also with `--once`, which prints plain text and its progress on
-stderr when that is a terminal) or press `1`–`4` in the live screen.
+Views keep only part of the screen: `all` (default), `prs`, `agents`, `ci`, `worktrees`.
+Pass one as an argument (`kiu prs`, also with `--once`, which prints plain text and its
+progress on stderr when that is a terminal) or press `1`–`5` in the live screen.
 
 Every row starts with a status word, so colour is never the only signal: `ready`
 (green), `blocked` (amber), `failing` (red), `running` (blue), dimmed for low-priority
 or stale items. Colours read on dark and light backgrounds; `NO_COLOR=1` turns them off.
+
+## Worktrees
+
+The `worktrees` view (key `5`, or `kiu worktrees`) shows where copies of your repositories
+take disk space: every git worktree, and every clone of a repository cloned more than once
+(same remote). It is for finding what agents leave behind; kiu only reports, it never
+deletes anything and offers no key to do it.
+
+The biggest come first, and copies of one repository stay together under a line with their
+total; the box title gives how many there are and the total space. Each row starts with a
+word:
+
+- `in use`: an agent session kiu knows about works in that folder.
+- `unpublished`: changes, commits that are on no remote, or a stash. The row says which.
+  For a clone every local branch counts, and its stash; a worktree's other branches and the
+  stash stay in its repository, so only its own checkout counts.
+- `local files`: nothing unpublished, but files git ignores that would be lost with the
+  folder, such as `.env` or a local database.
+- `idle`: no commit for 7 days or more, and nothing unpublished.
+- `clean`: nothing unpublished.
+- `unknown`: git could not read it (for example a repository of another user), or it has
+  submodules, whose changes are not checked.
+
+It searches your home folder, or the folders in `worktree_roots`, skipping hidden folders,
+`node_modules`, `vendor` and system folders; worktrees kept in a hidden folder (such as
+`.claude/worktrees`) are found through their repository. Measuring takes a while, so it runs
+in the background, a few folders at a time, when the view opens, and again with `r` or after
+10 minutes in the view; never at every refresh. git is only read: without optional locks,
+with the repository's hooks, filters, fsmonitor and signature checks turned off, and with no
+fetching, not even for a partial clone, since a repository found on disk may be anybody's. The paths stay on screen: kiu writes none to
+disk.
 
 ## Refresh
 
@@ -42,7 +73,7 @@ unless one appears or disappears (Runners, Release / deploy) or an error is show
 
 | Key | Action |
 |-----|--------|
-| `1` `2` `3` `4` | view: all, pull requests, agents, CI |
+| `1` `2` `3` `4` `5` | view: all, pull requests, agents, CI, worktrees |
 | `q`, `ctrl+c` | quit |
 | `r` | refresh now |
 | `tab`, `shift+tab` | next / previous box |
@@ -55,6 +86,7 @@ unless one appears or disappears (Runners, Release / deploy) or an error is show
 `enter` on a pull request, a job or a deploy opens its GitHub page in the browser. On an
 agent it brings its terminal to the front: an iTerm2 or Terminal tab on macOS (the first
 time, macOS asks whether kiu may control the terminal), or a pane of the same tmux. With
-other terminals kiu tells you where the session runs.
+other terminals kiu tells you where the session runs. On a worktree it shows the folder in
+the Finder (macOS) or the file manager (Linux).
 
 [Back to the README](../README.md)

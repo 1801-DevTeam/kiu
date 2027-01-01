@@ -49,6 +49,7 @@ type Config struct {
 	RequireApproval bool // false: ready without an approval, for who works alone
 	Notifications   bool // desktop notification when an agent asks for permission or an answer
 	ApprovalRule    CommentRule
+	WorktreeRoots   []string // folders searched for worktrees; empty: the home folder
 }
 
 // Default returns the configuration used when no file exists.
@@ -148,6 +149,8 @@ func (c *Config) set(k string, v value) error {
 		return asBool(v, &c.Notifications)
 	case "require_approval":
 		return asBool(v, &c.RequireApproval)
+	case "worktree_roots":
+		return asStrings(v, &c.WorktreeRoots)
 	case "approval_comment.enabled":
 		return asBool(v, &c.ApprovalRule.Enabled)
 	case "approval_comment.authors":
@@ -179,6 +182,11 @@ func (c *Config) validate() error {
 		o, n, ok := strings.Cut(r, "/")
 		if !ok || !gh.ValidOwner(o) || !gh.ValidRepo(n) {
 			return fmt.Errorf("runner_repos: invalid repository %q", r)
+		}
+	}
+	for _, r := range c.WorktreeRoots {
+		if !filepath.IsAbs(r) && r != "~" && !strings.HasPrefix(r, "~/") {
+			return fmt.Errorf("worktree_roots: want a full path such as ~/code, got %q", r)
 		}
 	}
 	if c.DeployWorkflow != "" && !gh.ValidWorkflowFile(c.DeployWorkflow) {

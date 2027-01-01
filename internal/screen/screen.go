@@ -15,6 +15,7 @@ import (
 	"github.com/1801-DevTeam/kiu/internal/github"
 	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/1801-DevTeam/kiu/internal/output"
+	"github.com/1801-DevTeam/kiu/internal/worktrees"
 )
 
 const (
@@ -23,6 +24,9 @@ const (
 	wideMin   = 100 // below this, boxes stack
 	minBox    = 3   // border + one row
 	tickEvery = 2 * time.Second
+	// rescanEvery: the worktrees are measured again while their view is open.
+	rescanEvery  = 10 * time.Minute
+	worktreesBox = 6 // index in Model.boxes
 )
 
 // Deps is what the model needs from outside; main wires GitHub and the
@@ -48,6 +52,10 @@ type Deps struct {
 	Version string
 	// Send delivers messages from the background refresh (Program.Send).
 	Send func(tea.Msg)
+	// Worktrees finds and measures the worktrees and repeated clones; slow, so it
+	// runs in the background, only for the worktrees view. OpenDir shows a folder.
+	Worktrees func(ctx context.Context, progress func(worktrees.Progress)) []model.Worktree
+	OpenDir   func(path string) error
 }
 
 type (
@@ -58,6 +66,8 @@ type (
 		err  string // a panic in the refresh
 	}
 	openedMsg struct{ err error }
+	wtStepMsg worktrees.Progress
+	wtDoneMsg []model.Worktree
 )
 
 // box is one titled panel showing the rows of some sections.
@@ -90,6 +100,11 @@ type Model struct {
 	hooks         model.Hooks
 	limits        []model.AILimits
 	limitsAt      time.Time // when they were last read
+
+	wt         []model.Worktree // last complete scan; nil: none yet
+	wtStep     worktrees.Progress
+	wtScanning bool
+	wtAt       time.Time // when the last scan ended
 
 	boxes     []box
 	focus     int
@@ -125,8 +140,12 @@ func New(ctx context.Context, d Deps, view string) *Model {
 		{title: "Actions", sections: []string{output.SecActions}, accent: colOrange, weight: 2},
 		{title: "Runners", sections: []string{output.SecRunners}, accent: colTeal, weight: 1},
 		{title: "Release / deploy", sections: []string{output.SecDeploys}, accent: colPink, weight: 1},
+		{title: "Worktrees", sections: []string{output.SecWorktrees}, accent: colTeal, weight: 4},
 	}}
-	m.visible = []int{0, 1, 2, 3, 4, 5} // until the first View
+	m.visible = []int{0, 1, 2, 3, 4, 5, 6} // until the first View
+	if view == "worktrees" {
+		m.focus = worktreesBox
+	}
 	m.agents, m.hooks, m.agentsErr = d.Agents(d.Now())
 	m.readLimits()
 	return m
@@ -142,9 +161,30 @@ func (m *Model) readLimits() {
 // Init starts the first refresh and the 2-second tick.
 func (m *Model) Init() tea.Cmd {
 	if m.starting {
-		return tea.Batch(m.start(), tick(), nextGlyphs())
+		return tea.Batch(m.start(), tick(), nextGlyphs(), m.scanIfDue())
 	}
-	return tea.Batch(m.start(), tick())
+	return tea.Batch(m.start(), tick(), m.scanIfDue())
+}
+
+// scanIfDue measures the worktrees when their view is open and the last scan is
+// missing or old; never at every refresh.
+func (m *Model) scanIfDue() tea.Cmd {
+	if m.view != "worktrees" || m.wtScanning || m.wt != nil && m.d.Now().Sub(m.wtAt) < rescanEvery {
+		return nil
+	}
+	return m.scan()
+}
+
+// scan runs a worktrees scan in the background unless one is running.
+func (m *Model) scan() tea.Cmd {
+	if m.wtScanning || m.d.Worktrees == nil {
+		return nil
+	}
+	m.wtScanning, m.wtStep = true, worktrees.Progress{}
+	ctx, scan, send := m.ctx, m.d.Worktrees, m.d.Send
+	return func() tea.Msg {
+		return wtDoneMsg(scan(ctx, func(p worktrees.Progress) { send(wtStepMsg(p)) }))
+	}
 }
 
 func tick() tea.Cmd {
@@ -179,7 +219,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		before := m.agents
 		m.agents, m.hooks, m.agentsErr = m.d.Agents(m.d.Now())
 		m.readLimits()
-		cmds := []tea.Cmd{tick(), m.notify(before)}
+		cmds := []tea.Cmd{tick(), m.notify(before), m.scanIfDue()}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
 		}
@@ -200,6 +240,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, nextGlyphs()
+	case wtStepMsg:
+		if m.wtScanning {
+			m.wtStep = worktrees.Progress(msg)
+		}
+	case wtDoneMsg:
+		m.wtScanning, m.wtStep = false, worktrees.Progress{}
+		if m.ctx.Err() == nil { // a cancelled scan is incomplete
+			m.wt, m.wtAt = []model.Worktree(msg), m.d.Now()
+			if m.wt == nil {
+				m.wt = []model.Worktree{}
+			}
+		}
 	case openedMsg:
 		if msg.err != nil {
 			m.message = output.Sanitize(msg.err.Error())
@@ -250,12 +302,18 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] >= '1' && int(k.Runes[0]-'1') < len(output.ViewNames) {
 		m.view = output.ViewNames[k.Runes[0]-'1']
 		m.resetOffsets()
-		return nil // the focus moves to a visible box in View
+		if m.view == "worktrees" { // Enter goes straight to the folders
+			m.focus = worktreesBox
+		}
+		return m.scanIfDue() // otherwise the focus moves to a visible box in View
 	}
 	switch k.String() {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "r":
+		if m.view == "worktrees" {
+			return tea.Batch(m.start(), m.scan())
+		}
 		return m.start()
 	case "tab":
 		m.moveFocus(1)
@@ -299,6 +357,10 @@ func (m *Model) open() tea.Cmd {
 		return nil
 	}
 	row := b.rows[b.cursor]
+	if row.Section == output.SecWorktrees {
+		open := m.d.OpenDir
+		return func() tea.Msg { return openedMsg{open(row.Key)} }
+	}
 	if row.Section != output.SecAgents {
 		open := m.d.OpenURL
 		return func() tea.Msg { return openedMsg{open(row.Key)} }
@@ -406,6 +468,13 @@ func (m *Model) View() string {
 		s = *m.partial
 	}
 	s.Agents, s.Hooks, s.AgentsError = m.agents, m.hooks, m.agentsErr
+	if m.view == "worktrees" {
+		// The last complete scan; the first one fills in as it goes.
+		s.Worktrees, s.WorktreesPartial = m.wt, false
+		if m.wt == nil {
+			s.Worktrees, s.WorktreesPartial = m.wtStep.Partial, true
+		}
+	}
 	now := m.d.Now()
 	rows := output.Rows(s, now)
 	if m.refreshErr != "" {
@@ -517,6 +586,8 @@ func (m *Model) layout(w int, filled map[string]bool) [][]int {
 		layout = [][]int{{0}}
 	case "ci":
 		layout = [][]int{{0}, {3}, {4, 5}}
+	case "worktrees":
+		layout = [][]int{{0}, {worktreesBox}}
 	default:
 		layout = [][]int{{0, 1}, {2}, {3, 4, 5}}
 	}
@@ -593,6 +664,10 @@ func split(width, n int) []int {
 // progressText says how far the running refresh is, or "".
 func (m *Model) progressText() string {
 	switch {
+	case m.wtScanning && m.view == "worktrees" && m.wtStep.Total > 0:
+		return fmt.Sprintf("measuring %d/%d copies", m.wtStep.Done, m.wtStep.Total)
+	case m.wtScanning && m.view == "worktrees":
+		return "looking for worktrees"
 	case m.refreshing && m.progress.Stage == "owners":
 		return fmt.Sprintf("reading pull requests %d/%d", m.progress.Done, m.progress.Total)
 	case m.refreshing && m.progress.Stage == "repositories":
@@ -680,13 +755,14 @@ func (m *Model) helpLine(w int) string {
 		return line
 	}
 	full := []string{
-		"1 2 3 4    view: all, pull requests, agents, CI (also: kiu prs, kiu agents, kiu ci)",
+		"1 2 3 4 5  view: all, pull requests, agents, CI, worktrees (also: kiu prs, kiu worktrees, ...)",
 		"q, ctrl+c  quit · r refresh now · tab / shift+tab next / previous box",
-		"enter      open the page on GitHub, or the terminal of the agent",
+		"enter      open the page on GitHub, the terminal of the agent, or the folder",
 		"↑ ↓ j k    move · PgUp PgDn page · g G top / bottom · / filter (enter keeps, esc clears)",
 		"o          options: what to watch, approvals, notifications, refresh",
 		"colours    green ready · amber blocked · red failing · blue running · grey low priority",
 		"release / deploy shows the last run of the workflow that deploys; set it in the options",
+		"worktrees  measured in the background when the view opens, again with r or after 10 minutes",
 	}
 	for i := range full {
 		full[i] = dim.Render(ansi.Truncate(full[i], w, "…"))
@@ -700,7 +776,9 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	b := &m.boxes[i]
 	inner := max(h-2, 0)
 	b.rows = rows
-	if b.cursor > 0 && b.key != "" { // the cursor stays on its row; at the top it stays at the top
+	// The cursor stays on its row; at the top it stays at the top, except on a
+	// copy, so that Enter never opens another folder after the rows are sorted.
+	if (b.cursor > 0 || i == worktreesBox) && b.key != "" {
 		if at := slices.IndexFunc(rows, func(r output.Row) bool { return r.Key == b.key }); at >= 0 {
 			b.cursor = at
 		}
@@ -742,6 +820,9 @@ func (m *Model) box(i int, rows []output.Row, w, h int) string {
 	if n := output.PRCount(rows); n != "" {
 		count = n
 	}
+	if n := output.WorktreeCount(rows); n != "" {
+		count = n
+	}
 	title := ansi.Truncate(fmt.Sprintf(" %s %s ", b.title, count), max(w-4, 0), "…")
 	titleStyle := lipgloss.NewStyle().Foreground(b.accent).Bold(true)
 	if focused {
@@ -780,7 +861,7 @@ func paintCells(r output.Row, cells []output.Cell) string {
 				st = st.Bold(true)
 			}
 			st = st.Foreground(tone)
-		case c.Kind == output.KRef:
+		case c.Kind == output.KRef || c.Kind == output.KSize:
 			st = st.Bold(true)
 		case c.Kind == output.KAge || c.Kind == output.KWhere:
 			st = dim

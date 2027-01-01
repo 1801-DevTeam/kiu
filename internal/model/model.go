@@ -33,6 +33,32 @@ type Snapshot struct {
 	Repos     []Repo     `json:"repos"`
 	Runners   []Runners  `json:"runners"`
 	AILimits  []AILimits `json:"ai_limits,omitempty"`
+	// Worktrees are the git worktrees and repeated clones on this computer, read
+	// only for the worktrees view. WorktreesPartial: still being measured.
+	Worktrees        []Worktree `json:"worktrees,omitempty"`
+	WorktreesPartial bool       `json:"-"`
+}
+
+// Worktree is a git worktree, or a clone of a repository that has more than one
+// on this computer.
+type Worktree struct {
+	Path   string `json:"path"`
+	Repo   string `json:"repo"`   // owner/name from the remote, or the folder name
+	Group  string `json:"-"`      // copies of the same repository share it
+	Linked bool   `json:"linked"` // a git worktree; false: a full clone
+	Branch string `json:"branch,omitempty"`
+	Bytes  int64  `json:"bytes"` // disk space; -1: not measured yet
+	// SizePartial: some folders could not be read, so it takes at least Bytes.
+	SizePartial bool `json:"size_partial,omitempty"`
+	// Inspected: git has been read. Error says why it could not be.
+	Inspected    bool      `json:"-"`
+	Error        string    `json:"error,omitempty"`
+	LastCommit   time.Time `json:"last_commit,omitzero"`
+	Changes      int       `json:"changes"`           // modified and untracked files
+	LocalCommits int       `json:"local_commits"`     // commits on no remote
+	Stash        bool      `json:"stash"`             // of a clone; a worktree shares its repository's
+	Submodules   bool      `json:"submodules"`        // changes inside them are not checked
+	Ignored      []string  `json:"ignored,omitempty"` // ignored files that matter: .env, local databases
 }
 
 // AILimits is how much of an AI subscription is used, as its agent last said.
@@ -64,6 +90,7 @@ type Agent struct {
 	ID        string    `json:"-"`               // hash of the session id: tells sessions apart on screen
 	Title     string    `json:"title,omitempty"` // the name the user gave the session
 	Project   string    `json:"project"`         // base name of the session's directory
+	CWD       string    `json:"-"`               // the session's directory
 	State     string    `json:"state"`
 	Text      string    `json:"text"` // synthesised by kiu, never agent text
 	Tool      string    `json:"tool,omitempty"`

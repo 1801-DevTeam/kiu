@@ -18,6 +18,7 @@ import (
 	"github.com/1801-DevTeam/kiu/internal/approval"
 	"github.com/1801-DevTeam/kiu/internal/github"
 	"github.com/1801-DevTeam/kiu/internal/model"
+	"github.com/1801-DevTeam/kiu/internal/worktrees"
 )
 
 var t0 = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
@@ -444,11 +445,12 @@ func TestViewKeys(t *testing.T) {
 		"2": {"Agents", "Ready to merge", "Pull requests"},
 		"3": {"Agents"},
 		"4": {"Agents", "Actions", "Runners", "Release / deploy"},
+		"5": {"Agents", "Worktrees"},
 		"1": {"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"},
 	} {
 		m.Update(key(key_))
 		v := m.View()
-		for _, title := range []string{"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy"} {
+		for _, title := range []string{"Agents", "Ready to merge", "Pull requests", "Actions", "Runners", "Release / deploy", "Worktrees"} {
 			if strings.Contains(v, "╭─ "+title+" ") != slices.Contains(want, title) {
 				t.Errorf("view %s, box %s:\n%s", key_, title, v)
 			}
@@ -512,5 +514,75 @@ func TestNoRunnersBoxWithoutSelfHosted(t *testing.T) {
 	refresh(m, m.start())
 	if v := m.View(); strings.Contains(v, "Runners") || !strings.Contains(v, "Actions") {
 		t.Errorf("runners box must be hidden without self-hosted runners:\n%s", v)
+	}
+}
+
+func TestWorktreesView(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	clock := t0
+	scans := 0
+	var opened []string
+	d := f.deps()
+	d.Now = func() time.Time { return clock }
+	d.Worktrees = func(ctx context.Context, progress func(worktrees.Progress)) []model.Worktree {
+		scans++
+		list := []model.Worktree{{Path: "/w/api-fix", Repo: "acme/api", Group: "g", Linked: true, Branch: "fix", Bytes: -1}}
+		progress(worktrees.Progress{Total: 1, Partial: slices.Clone(list)})
+		list[0].Bytes, list[0].Inspected, list[0].Changes = 5e6, true, 3
+		return list
+	}
+	d.OpenDir = func(p string) error { opened = append(opened, p); return nil }
+	m := New(context.Background(), d, "all")
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	refresh(m, m.start())
+	if cmd := m.scanIfDue(); cmd != nil || scans != 0 {
+		t.Fatal("the disk is read only for the worktrees view")
+	}
+
+	cmd := m.key(key("5"))
+	if cmd == nil || m.view != "worktrees" {
+		t.Fatalf("key 5: view %s, scan %v", m.view, cmd != nil)
+	}
+	done := cmd()
+	for _, msg := range f.sent { // the progress, as Program.Send would deliver it
+		m.Update(msg)
+	}
+	if v := m.View(); !strings.Contains(v, "measuring 0/1 copies") || !strings.Contains(v, "checking") {
+		t.Errorf("while measuring:\n%s", v)
+	}
+	m.Update(done)
+	v := m.View()
+	for _, want := range []string{"╭─ Worktrees 1 · 5.0 MB ", "unpublished", "3 changes", "╭─ Agents"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("worktrees view lacks %q:\n%s", want, v)
+		}
+	}
+	if lines := strings.Split(v, "\n"); len(lines) != 30 {
+		t.Errorf("%d lines", len(lines))
+	}
+
+	// Enter shows the folder: the worktrees box has the focus in its view.
+	if m.focus != worktreesBox {
+		t.Errorf("focus = %d", m.focus)
+	}
+	if cmd := m.open(); cmd != nil {
+		m.Update(cmd())
+	}
+	if !slices.Equal(opened, []string{"/w/api-fix"}) {
+		t.Errorf("opened %q", opened)
+	}
+
+	// Ticks do not read the disk again until 10 minutes have passed; r does.
+	clock = t0.Add(9 * time.Minute)
+	if m.scanIfDue() != nil {
+		t.Error("rescanned too soon")
+	}
+	if cmd := m.key(key("r")); cmd == nil || !m.wtScanning {
+		t.Error("r rescans in the worktrees view")
+	}
+	m.Update(wtDoneMsg(nil))
+	clock = clock.Add(11 * time.Minute)
+	if m.scanIfDue() == nil {
+		t.Error("no rescan after 10 minutes in the view")
 	}
 }

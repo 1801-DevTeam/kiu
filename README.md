@@ -37,6 +37,7 @@ Update with `brew update && brew upgrade kiu`. No Homebrew? See
 ```sh
 kiu          # the live screen
 kiu prs      # only pull requests (also: kiu agents, kiu ci)
+kiu worktrees  # git worktrees and repeated clones on this computer, with their disk space
 kiu --once   # print it once and exit
 kiu --json   # the same data, as JSON
 ```
@@ -76,7 +77,8 @@ defaults yours never become ready: turn off "Require approval" in the options
   (`~/.local/state/kiu/agents/`, see [Agents](docs/agents.md)) and the last limits
   of Claude (`~/.local/state/kiu/limits/`, see [AI limits](docs/agents.md#ai-limits)). The only free
   text in them is the name you gave a session. Prompts, messages, tool input and
-  transcripts are never stored. GitHub data is kept in memory only.
+  transcripts are never stored. GitHub data, and the folders the worktrees view finds, are
+  kept in memory only.
 - **Removing everything**: see [Uninstall](docs/install.md#uninstall).
 
 ## Licence

@@ -51,6 +51,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	if len(args) > 0 && args[0] == "hook" {
 		return hook(args[1:], stdin, stderr, time.Now())
 	}
+	if len(args) > 0 && args[0] == "leftovers" {
+		return leftoversCmd(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "statusline" {
 		return statusline(stdin, stdout, stderr, time.Now())
 	}
@@ -59,6 +62,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci|worktrees] [--once | --json] [--config file]\n"+
 			"       kiu hook claude|codex\n"+
+			"       kiu leftovers [--json]       (what tests left running: browsers, tmux servers, orphans; reports only)\n"+
 			"       kiu statusline               (the status line of Claude Code; records its limits)\n"+
 			"       kiu hook install [--print]   (connects Claude Code and Codex; asks first)\n\n"+
 			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
@@ -149,6 +153,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	if cfg.AILimits {
 		snap.AILimits = readLimits()
 	}
+	snap.Leftovers = readLeftovers()
 
 	if *asJSON {
 		err = output.JSON(stdout, snap)
@@ -292,6 +297,7 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 		Interval:   fetcher.Interval,
 		Agents:     func(now time.Time) ([]model.Agent, model.Hooks, string) { return readAgents(now, cfg.StaleAfter) },
 		Limits:     limits,
+		Leftovers:  readLeftovers,
 		Now:        time.Now,
 		OpenURL:    desktop.OpenURL,
 		Focus:      desktop.Focus,

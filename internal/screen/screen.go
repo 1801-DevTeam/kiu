@@ -38,7 +38,9 @@ type Deps struct {
 	Interval func() time.Duration
 	Agents   func(now time.Time) ([]model.Agent, model.Hooks, string) // sessions, hooks, error
 	Limits   func() []model.AILimits                                  // nil: not shown
-	Now      func() time.Time
+	// Leftovers counts what tests left running; it is asked at most once a minute. nil: not shown.
+	Leftovers func() model.Leftovers
+	Now       func() time.Time
 	// OpenURL opens a GitHub page, Focus the terminal of an agent process.
 	OpenURL func(url string) error
 	Focus   func(pid int) error
@@ -99,6 +101,9 @@ type Model struct {
 	agentsErr     string
 	hooks         model.Hooks
 	limits        []model.AILimits
+	leftovers     model.Leftovers
+	leftoversAt   time.Time
+	leftoversBusy bool
 	limitsAt      time.Time // when they were last read
 
 	wt         []model.Worktree // last complete scan; nil: none yet
@@ -158,6 +163,25 @@ func (m *Model) readLimits() {
 	}
 }
 
+// readLeftovers counts the leftovers, at most every minute.
+func (m *Model) readLeftovers() {
+	now := m.d.Now()
+	if m.d.Leftovers == nil || m.leftoversBusy || now.Sub(m.leftoversAt) < time.Minute {
+		return
+	}
+	m.leftoversAt = now
+	if m.d.Send == nil { // tests: in place
+		m.leftovers = m.d.Leftovers()
+		return
+	}
+	m.leftoversBusy = true // the count takes a moment: in the background
+	read, send := m.d.Leftovers, m.d.Send
+	go func() { send(leftoversMsg(read())) }()
+}
+
+// leftoversMsg is the answer of the background count.
+type leftoversMsg model.Leftovers
+
 // Init starts the first refresh and the 2-second tick.
 func (m *Model) Init() tea.Cmd {
 	if m.starting {
@@ -215,10 +239,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyMsg:
 		return m, m.key(msg)
+	case leftoversMsg:
+		m.leftovers, m.leftoversBusy = model.Leftovers(msg), false
 	case tickMsg:
 		before := m.agents
 		m.agents, m.hooks, m.agentsErr = m.d.Agents(m.d.Now())
 		m.readLimits()
+		m.readLeftovers()
 		cmds := []tea.Cmd{tick(), m.notify(before), m.scanIfDue()}
 		if !m.refreshing && !m.d.Now().Before(m.next) {
 			cmds = append(cmds, m.start())
@@ -522,6 +549,9 @@ func (m *Model) View() string {
 			line += lipgloss.NewStyle().Foreground(toneColor[sp.Tone]).Bold(sp.Tone != output.Dim).Render(sp.Text)
 		}
 		top = append(top, ansi.Truncate(line, w, "…"))
+	}
+	if lo := output.LeftoversLine(m.leftovers); len(lo) > 0 {
+		top = append(top, lipgloss.NewStyle().Foreground(toneColor[lo[0].Tone]).Bold(true).Render(ansi.Truncate(lo[0].Text, w, "…")))
 	}
 	for i, n := range notices {
 		if i == 2 {

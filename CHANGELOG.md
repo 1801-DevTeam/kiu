@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.0
+
+- **Leftovers**: test runs often leave things running and the computer slows down. kiu now
+  counts them in the header, `leftovers 3 · 5.5 cpu · 1.2 GB` (yellow; red when together they
+  use more than one processor or there are more than ten), and `kiu leftovers` (also
+  `--json`) lists them: kind, process, how long, processor, memory, who started it and the
+  folder. It counts three things, all running for more than 30 minutes: hidden browsers
+  (started headless, with a profile in a temporary folder) with everything they started;
+  tmux servers on a socket of their own (not the default one) that nobody is attached to,
+  whose parent is gone, and that are either named as a test (the word test or tests, also
+  with a number after it) or have every pane working in a temporary folder; and programs
+  whose parent is gone, working in a temporary folder, that use at least 1% of a CPU or
+  200 MB of memory. Your everyday browser is never
+  counted. kiu only reports, it closes nothing, and never shows the arguments of a command.
+  To clean up, ask your agent: "run `kiu leftovers` and clean up what is safe to close".
+
 ## v0.9.0
 
 - **Worktrees**: a new view, key `5` or `kiu worktrees` (also with `--once` and `--json`),

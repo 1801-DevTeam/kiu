@@ -468,3 +468,24 @@ func TestNamesThatLookTheSameOnceCutGetTheirID(t *testing.T) {
 		}
 	}
 }
+
+func TestLeftoversLine(t *testing.T) {
+	if LeftoversLine(model.Leftovers{}) != nil {
+		t.Error("none: nothing")
+	}
+	yellow := LeftoversLine(model.Leftovers{Count: 3, CPU: 0.5, MemMB: 1200})
+	if len(yellow) != 1 || yellow[0].Tone != Warn || yellow[0].Text != "leftovers 3 · 0.5 cpu · 1.2 GB" {
+		t.Errorf("%+v", yellow)
+	}
+	if red := LeftoversLine(model.Leftovers{Count: 3, CPU: 5.5, MemMB: 10}); red[0].Tone != Alert {
+		t.Errorf("more than a processor: red: %+v", red)
+	}
+	if red := LeftoversLine(model.Leftovers{Count: 11, CPU: 0.1}); red[0].Tone != Alert {
+		t.Errorf("more than ten: red: %+v", red)
+	}
+	var b strings.Builder
+	Text(&b, model.Snapshot{Leftovers: model.Leftovers{Count: 2, CPU: 1.5, MemMB: 500}}, 0, "all")
+	if !strings.Contains(b.String(), "leftovers 2 · 1.5 cpu · 500 MB") {
+		t.Errorf("not in the text snapshot: %s", b.String())
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/1801-DevTeam/kiu/internal/leftovers"
 	"github.com/1801-DevTeam/kiu/internal/model"
 )
 
@@ -128,4 +129,18 @@ func Plain(spans []Span) string {
 		b.WriteString(s.Text)
 	}
 	return b.String()
+}
+
+// LeftoversLine is «leftovers 3 · 5.5 cpu · 1.2 GB»: yellow, red when together they use more
+// than one processor or there are more than ten. Nothing when there are none.
+func LeftoversLine(l model.Leftovers) []Span {
+	s := leftovers.Summary{Count: l.Count, CPU: l.CPU, MemMB: l.MemMB}
+	if s.Count == 0 {
+		return nil
+	}
+	tone := Warn
+	if s.Red() {
+		tone = Alert
+	}
+	return []Span{{s.Text(), tone}}
 }

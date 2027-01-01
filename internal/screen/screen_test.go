@@ -586,3 +586,46 @@ func TestWorktreesView(t *testing.T) {
 		t.Error("no rescan after 10 minutes in the view")
 	}
 }
+
+// The count of leftovers is read in the background, once a minute, and shown under the header;
+// with none, nothing is shown.
+func TestLeftoversShownAndCounted(t *testing.T) {
+	f := &fake{snap: snap(1)}
+	calls := 0
+	d := f.deps()
+	d.Leftovers = func() model.Leftovers { calls++; return model.Leftovers{Count: 3, CPU: 5.5, MemMB: 1200} }
+	m := New(context.Background(), d, "all")
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	refresh(m, m.start())
+	m.Update(tickMsg{})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f.mu.Lock()
+		var got tea.Msg
+		for _, s := range f.sent {
+			if _, ok := s.(leftoversMsg); ok {
+				got = s
+			}
+		}
+		f.mu.Unlock()
+		if got != nil {
+			m.Update(got)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no answer")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v := m.View(); !strings.Contains(v, "leftovers 3 · 5.5 cpu · 1.2 GB") || len(strings.Split(v, "\n")) != 30 {
+		t.Errorf("not shown, or the screen does not fit:\n%s", v)
+	}
+	m.Update(tickMsg{}) // the same minute: not asked again
+	if calls != 1 {
+		t.Errorf("asked %d times", calls)
+	}
+	m.Update(leftoversMsg(model.Leftovers{}))
+	if strings.Contains(m.View(), "leftovers") {
+		t.Error("none: nothing shown")
+	}
+}

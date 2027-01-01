@@ -33,6 +33,8 @@ type Snapshot struct {
 	Repos     []Repo     `json:"repos"`
 	Runners   []Runners  `json:"runners"`
 	AILimits  []AILimits `json:"ai_limits,omitempty"`
+	// Leftovers is what tests left running: hidden browsers, tmux servers, orphan programs.
+	Leftovers Leftovers `json:"leftovers,omitzero"`
 	// Worktrees are the git worktrees and repeated clones on this computer, read
 	// only for the worktrees view. WorktreesPartial: still being measured.
 	Worktrees        []Worktree `json:"worktrees,omitempty"`
@@ -193,4 +195,12 @@ type Runner struct {
 	Name   string `json:"name"`
 	Online bool   `json:"online"`
 	Busy   bool   `json:"busy"`
+}
+
+// Leftovers is the sum of what tests left running, for the screen: how many, the processors
+// they use (1 is one full processor) and their memory.
+type Leftovers struct {
+	Count int     `json:"count"`
+	CPU   float64 `json:"cpu"`
+	MemMB float64 `json:"memory_mb"`
 }

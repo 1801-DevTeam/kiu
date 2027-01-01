@@ -182,6 +182,9 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 		}
 		head += "\n" + line
 	}
+	if lo := LeftoversLine(s.Leftovers); len(lo) > 0 {
+		head += "\n" + Plain(lo)
+	}
 	b.WriteString(head + "\n")
 	rows := Rows(s, s.GeneratedAt)
 	sections, ok := Views[view]

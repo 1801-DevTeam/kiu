@@ -46,6 +46,23 @@ func OpenURL(url string) error {
 	return nil
 }
 
+// OpenDir shows a folder in the file manager. On macOS it is revealed in the
+// Finder rather than opened, so a folder that is an application never starts.
+func OpenDir(path string) error {
+	info, err := os.Stat(path)
+	if !filepath.IsAbs(path) || err != nil || !info.IsDir() {
+		return errors.New("the folder is no longer there")
+	}
+	bin, args := "xdg-open", []string{path}
+	if runtime.GOOS == "darwin" {
+		bin, args = "open", []string{"-R", path}
+	}
+	if _, err := run(timeout, bin, args...); err != nil {
+		return fmt.Errorf("could not open the folder (%s)", bin)
+	}
+	return nil
+}
+
 const notifyScript = `on run argv
 display notification (item 2 of argv) with title (item 1 of argv)
 end run`

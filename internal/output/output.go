@@ -46,18 +46,21 @@ const (
 	SecActions = "ACTIONS"
 	SecRunners = "RUNNERS"
 	SecDeploys = "RELEASE / DEPLOY"
+	// SecWorktrees is only in its own view: it reads the disk, not GitHub.
+	SecWorktrees = "WORKTREES"
 )
 
 // Views name the sections each view shows. "all" is the default.
 var Views = map[string][]string{
-	"all":    {SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys},
-	"prs":    {SecNotice, SecAgents, SecReady, SecPRs}, // agents waiting stay in sight in every view
-	"agents": {SecNotice, SecAgents},
-	"ci":     {SecNotice, SecAgents, SecActions, SecRunners, SecDeploys},
+	"all":       {SecNotice, SecAgents, SecReady, SecPRs, SecActions, SecRunners, SecDeploys},
+	"prs":       {SecNotice, SecAgents, SecReady, SecPRs}, // agents waiting stay in sight in every view
+	"agents":    {SecNotice, SecAgents},
+	"ci":        {SecNotice, SecAgents, SecActions, SecRunners, SecDeploys},
+	"worktrees": {SecNotice, SecAgents, SecWorktrees},
 }
 
-// ViewNames lists the views in key order (1, 2, 3, 4).
-var ViewNames = []string{"all", "prs", "agents", "ci"}
+// ViewNames lists the views in key order (1, 2, 3, 4, 5).
+var ViewNames = []string{"all", "prs", "agents", "ci", "worktrees"}
 
 // Row is one row of a section, already sanitised. Status, Ref, Reason and Age
 // are aligned columns; Title takes the remaining width and is cut with "…".
@@ -74,6 +77,8 @@ type Row struct {
 	Key     string // what Enter opens: a GitHub address, or the session id of an agent
 	Where   string // "Claude · folder", for a session that has a name
 	PRs     int    // pull requests the row stands for: 1, or more for a Dependabot line
+	Size    string // disk space, right-aligned before the age
+	Bytes   int64  // the same as a number, for the total
 }
 
 // Tally counts a section's rows that stand for pull requests and how many pull
@@ -154,7 +159,9 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 	sum := Summarise(s)
 	head := fmt.Sprintf("kiu — %d agents waiting · %d ready to merge · %d blocked · %d running",
 		sum.Waiting, sum.Ready, sum.Blocked, sum.Running)
-	if q := Quota(s); q != "" {
+	if view == "worktrees" { // GitHub is not read for it
+		head = fmt.Sprintf("kiu — %d agents waiting", sum.Waiting)
+	} else if q := Quota(s); q != "" {
 		if width > 0 && ansi.StringWidth(head+" · "+q) > width {
 			head += "\n" + q // keep both readable instead of wrapping mid-word
 		} else {
@@ -197,6 +204,9 @@ func Text(w io.Writer, s model.Snapshot, width int, view string) error {
 			if n := PRCount(in); n != "" {
 				title += " · " + n
 			}
+			if n := WorktreeCount(in); n != "" {
+				title += " · " + n
+			}
 			if width > 0 {
 				title = ansi.Truncate(title, width, "…")
 			}
@@ -229,6 +239,7 @@ const (
 	KAge
 	KWhere
 	KNote // a free-text row
+	KSize
 )
 
 // Cell is one padded column of a formatted row; cells are joined by two spaces.
@@ -291,7 +302,7 @@ func FormatCells(rows []Row, width int) [][]Cell {
 func idMark(id string) string { return " (" + id + ")" }
 
 func formatCells(rows []Row, width int) [][]Cell {
-	var ws, wr, wn, wa, wt, ww, wwMin int
+	var ws, wr, wn, wz, wa, wt, ww, wwMin int
 	for _, r := range rows {
 		if r.Status == "" && r.Ref == "" {
 			continue
@@ -301,11 +312,12 @@ func formatCells(rows []Row, width int) [][]Cell {
 		wr = max(wr, ansi.StringWidth(r.Ref))
 		wn = max(wn, ansi.StringWidth(r.Reason))
 		wa = max(wa, ansi.StringWidth(r.Age))
+		wz = max(wz, ansi.StringWidth(r.Size))
 		ww = max(ww, ansi.StringWidth(r.Where))
 		wwMin = max(wwMin, ansi.StringWidth(whereText(r.Where, 1)))
 	}
 	if width > 0 && ww > 0 { // the folder goes first, then the agent's name
-		room := width - ws - wr - wt - wn - wa - 2*5
+		room := width - ws - wr - wt - wn - wz - wa - 2*6
 		ww = min(ww, max(room, wwMin))
 		if width < 60 {
 			ww = 0
@@ -330,6 +342,9 @@ func formatCells(rows []Row, width int) [][]Cell {
 		}
 		if wn > 0 {
 			right = append(right, Cell{KReason, pad(r.Reason, wn)})
+		}
+		if wz > 0 {
+			right = append(right, Cell{KSize, padLeft(r.Size, wz)})
 		}
 		if wa > 0 {
 			right = append(right, Cell{KAge, padLeft(r.Age, wa)})
@@ -698,7 +713,7 @@ func Rows(s model.Snapshot, now time.Time) []Row {
 			out = append(out, row)
 		}
 	}
-	return out
+	return append(out, worktreeRows(s, now)...)
 }
 
 func plural(n int) string {

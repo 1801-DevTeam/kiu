@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Worktrees**: a new view, key `5` or `kiu worktrees` (also with `--once` and `--json`),
+  lists the git worktrees and the repositories cloned more than once on this computer, the
+  biggest first, with their disk space and what would be lost with each one: changes,
+  commits on no remote, a stash, ignored `.env` files and local databases. A folder where an
+  agent works says `in use`. kiu only reports: it deletes nothing. Measuring runs in the
+  background when the view opens; `worktree_roots` sets where to search (default: your home
+  folder). See [the screen](docs/screen.md#worktrees).
+
 ## v0.8.0
 
 - **Questions and background work**: an agent that asks you a question now reads `waiting for

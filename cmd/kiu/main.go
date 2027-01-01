@@ -24,6 +24,7 @@ import (
 	"github.com/1801-DevTeam/kiu/internal/model"
 	"github.com/1801-DevTeam/kiu/internal/output"
 	"github.com/1801-DevTeam/kiu/internal/screen"
+	"github.com/1801-DevTeam/kiu/internal/worktrees"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	xterm "github.com/charmbracelet/x/term"
@@ -56,12 +57,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 	fs := flag.NewFlagSet("kiu", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci] [--once | --json] [--config file]\n"+
+		fmt.Fprintf(stderr, "usage: kiu [all|prs|agents|ci|worktrees] [--once | --json] [--config file]\n"+
 			"       kiu hook claude|codex\n"+
 			"       kiu statusline               (the status line of Claude Code; records its limits)\n"+
 			"       kiu hook install [--print]   (connects Claude Code and Codex; asks first)\n\n"+
 			"Views: all (default), prs (pull requests), agents (agent sessions),\n"+
-			"ci (Actions, runners, release/deploy). In the live screen keys 1-4 switch view.\n\n")
+			"ci (Actions, runners, release/deploy), worktrees (git worktrees and repeated\n"+
+			"clones on this computer, with their disk space). In the live screen keys 1-5\n"+
+			"switch view.\n\n")
 		fs.PrintDefaults()
 	}
 	showVersion := fs.Bool("version", false, "print the version and exit")
@@ -117,6 +120,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 		return live(ctx, cfg, path, exec, view, stderr)
 	}
 
+	if view == "worktrees" { // the disk only: GitHub is not read
+		return onceWorktrees(ctx, cfg, *asJSON, stdout, stderr)
+	}
 	code := 0
 	var snap model.Snapshot
 	if err := client.Check(ctx); err != nil {
@@ -158,6 +164,51 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, exec gh.Execu
 		return 1
 	}
 	return code
+}
+
+// onceWorktrees prints the worktrees and repeated clones once, with the progress
+// of the measuring on stderr when that is a terminal.
+func onceWorktrees(ctx context.Context, cfg config.Config, asJSON bool, stdout, stderr io.Writer) int {
+	snap, err := scanWorktrees(ctx, cfg, func(p worktrees.Progress) {
+		if isTerminal(stderr) {
+			fmt.Fprintf(stderr, "\r\x1b[Kmeasuring… %d/%d copies", p.Done, p.Total)
+		}
+	})
+	if isTerminal(stderr) {
+		fmt.Fprint(stderr, "\r\x1b[K")
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "kiu:", err)
+		return 1
+	}
+	snap.Agents, snap.Hooks, snap.AgentsError = readAgents(snap.GeneratedAt, cfg.StaleAfter)
+	if asJSON {
+		err = output.JSON(stdout, snap)
+	} else {
+		width := 0
+		if f, ok := stdout.(*os.File); ok && isTerminal(stdout) {
+			width, _, _ = xterm.GetSize(f.Fd())
+		}
+		err = output.Text(stdout, snap, width, "worktrees")
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "kiu:", err)
+		return 1
+	}
+	return 0
+}
+
+func scanWorktrees(ctx context.Context, cfg config.Config, progress func(worktrees.Progress)) (model.Snapshot, error) {
+	roots, err := worktrees.Roots(cfg.WorktreeRoots)
+	if err != nil {
+		return model.Snapshot{}, err
+	}
+	list := worktrees.Scan(ctx, roots, progress)
+	if list == nil {
+		list = []model.Worktree{}
+	}
+	return model.Snapshot{GeneratedAt: time.Now(), Agents: []model.Agent{}, Owners: []model.Owner{},
+		Repos: []model.Repo{}, Runners: []model.Runners{}, Worktrees: list}, nil
 }
 
 func progressText(p github.Progress) string {
@@ -251,6 +302,11 @@ func runScreen(ctx context.Context, cfg config.Config, path string, client *gh.C
 		ReadConfig: file.read,
 		SaveConfig: file.save,
 		Send:       func(msg tea.Msg) { p.Send(msg) },
+		Worktrees: func(ctx context.Context, progress func(worktrees.Progress)) []model.Worktree {
+			snap, _ := scanWorktrees(ctx, cfg, progress) // no home folder: nothing to show
+			return snap.Worktrees
+		},
+		OpenDir: desktop.OpenDir,
 	}, view)
 	p = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
 	hup := make(chan os.Signal, 1)
@@ -326,7 +382,7 @@ func readAgents(now time.Time, staleAfter time.Duration) ([]model.Agent, model.H
 		if s.CWD != "" {
 			project = filepath.Base(s.CWD)
 		}
-		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Title: s.Title, Project: project, State: string(s.State),
+		out = append(out, model.Agent{Agent: s.Agent, ID: s.ID, Title: s.Title, Project: project, CWD: s.CWD, State: string(s.State),
 			Text: agents.Text(s.State, s.Tool), Tool: s.Tool, UpdatedAt: s.UpdatedAt, Stale: s.Stale,
 			PID: s.PID, AskedAt: s.AskedAt, Disconnected: gone})
 	}

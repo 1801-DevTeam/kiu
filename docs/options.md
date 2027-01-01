@@ -25,6 +25,7 @@ notifications = false            # true: desktop notification when an agent asks
 start_screen = true              # false: no logo and main settings at the start
 ai_limits = true                 # false: no line with the Claude and Codex limits
 require_approval = true          # false: a pull request can be ready without an approval
+worktree_roots = []              # folders the worktrees view searches; empty: your home folder
 
 # Optional: let a comment count as approval for the current head commit.
 [approval_comment]

@@ -235,9 +235,10 @@ func TestDraftNotRepeated(t *testing.T) {
 
 func TestViews(t *testing.T) {
 	for view, want := range map[string][]string{
-		"prs":    {"AGENTS", "READY TO MERGE", "PULL REQUESTS"},
-		"agents": {"AGENTS"},
-		"ci":     {"AGENTS", "ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
+		"prs":       {"AGENTS", "READY TO MERGE", "PULL REQUESTS"},
+		"agents":    {"AGENTS"},
+		"ci":        {"AGENTS", "ACTIONS", "RUNNERS", "RELEASE / DEPLOY"},
+		"worktrees": {"AGENTS"},
 	} {
 		var b bytes.Buffer
 		Text(&b, snapshot(), 0, view)

@@ -145,3 +145,13 @@ deploy_repos = ["Acme/site: auto.yml", "acme/app:deploy.yml@internal/1801", "acm
 		}
 	}
 }
+
+func TestWorktreeRoots(t *testing.T) {
+	c, err := Parse(`worktree_roots = ["~/code", "/srv/work", "~"]`)
+	if err != nil || len(c.WorktreeRoots) != 3 || c.Text("worktree_roots") != "~/code, /srv/work, ~" {
+		t.Fatalf("parse: %v %q", err, c.WorktreeRoots)
+	}
+	if _, err := Parse(`worktree_roots = ["code"]`); err == nil || !strings.Contains(err.Error(), "worktree_roots") {
+		t.Errorf("a relative folder must be refused: %v", err)
+	}
+}
